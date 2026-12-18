@@ -69,6 +69,7 @@ Item {
                 id: img
 
                 anchors.fill: parent
+                sourceSize: Qt.size(Math.max(1, Math.round(imgWrapper.width)), Math.max(1, Math.round(imgWrapper.height)))
                 playing: stateLayer.containsMouse
             }
         }

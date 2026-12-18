@@ -69,6 +69,7 @@ Item {
         SmartVisual {
             anchors.fill: parent
             source: root.modelData.path
+            sourceSize: Qt.size(image.implicitWidth, image.implicitHeight)
             playing: (root.PathView.isCurrentItem && PersistentState.wallpaperPlaying) || stateLayer.containsMouse
         }
     }

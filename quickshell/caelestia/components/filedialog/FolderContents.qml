@@ -189,6 +189,7 @@ Item {
 
             implicitWidth: Sizes.itemWidth - Tokens.padding.medium * 2
             implicitHeight: implicitWidth
+            sourceSize: Qt.size(implicitWidth, implicitHeight)
             fillMode: Image.PreserveAspectFit
 
             Component.onCompleted: {
