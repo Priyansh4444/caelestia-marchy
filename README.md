@@ -45,7 +45,9 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
   - `shell.qml` & `Weather.qml`: lazy `VPN`, weather timer gated on `dashboard.showWeather`, removed unused `AreaPicker` and duplicate `GoogleSansFlex` `FontLoader`.
 - **Custom zero-subprocess widgets**:
   - `GpuStatus.qml` bar indicator + `SystemStats.qml` popout reading `/sys` and `/proc` directly (dGPU `D3cold`/active state, RAM, loadavg, Tailscale carrier). Defaults to PCI device `0000:01:00.0` — edit the path if your dGPU differs.
-  - `modules/utilities/cards/AgentLimits.qml`: zero-polling AI agent quota card in the bottom-right `Utilities` panel (`SUPER + I`) watching Omarchy's `~/.local/state/omarchy/agents/usage/{codex,claude,grok,amp}.json` via `FileView`, with slim progress bars (`m3error` at ≥85%), reset countdowns, and a refresh button running `omarchy agent usage update --limits-only`.
+  - Open **Utilities** with **Super + I** to see **Agent limits**. Each bar shows the percentage used. The clock shows time until reset. Click a row with a chevron to see additional credits. **Cached** marks data the collector reports as stale.
+  - The card discovers providers in `$XDG_STATE_HOME/omarchy/agents/usage/*.json` (default `~/.local/state/omarchy/agents/usage/`). It watches files while Utilities is loaded, uses the shell clock, and only runs `omarchy agent usage update --limits-only` when you click refresh. Run `node --test tests/agent-usage.test.mjs` to check the parser against synthetic records.
+  - For a narrower drawer, set `sizes.utilities.width` to `408` in `~/.config/caelestia/shell-tokens.json`. The installer leaves your width preference alone.
 - **Zero-fork shortcut**: `daemons/Shortcuts.qml` exposes `caelestia:launcherToggle` for instant `onPressed` toggling via Hyprland's `hl.dsp.global()`.
 
 ### Native Arrow Lake C++ Plugins (`patches/` + `build-native-plugins.sh`)
