@@ -12,6 +12,10 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
+
 /* Optional compile-time fast-path shell ID hint (override with QS_SHELL_ID or --shell-id). */
 #define DEFAULT_CONFIG_NAME "caelestia"
 #ifndef DEFAULT_SHELL_ID
@@ -28,73 +32,139 @@ enum {
     RESP_COMPLETED = 5
 };
 
+/* Inline stack buffer: zero malloc/realloc on common IPC messages (<= 4 KiB). */
 struct buf {
     uint8_t *data;
     size_t len;
     size_t cap;
+    int heap;
 };
 
 static int buf_reserve(struct buf *b, size_t extra) {
-    if (b->len + extra <= b->cap)
+    size_t need = b->len + extra;
+    if (need <= b->cap)
         return 0;
-    size_t ncap = b->cap ? b->cap * 2 : 256;
-    while (ncap < b->len + extra)
+    size_t ncap = b->cap ? b->cap * 2 : 512;
+    while (ncap < need)
         ncap *= 2;
-    uint8_t *nd = realloc(b->data, ncap);
-    if (!nd)
-        return -1;
+    uint8_t *nd;
+    if (b->heap) {
+        nd = realloc(b->data, ncap);
+        if (!nd)
+            return -1;
+    } else {
+        nd = malloc(ncap);
+        if (!nd)
+            return -1;
+        if (b->len)
+            memcpy(nd, b->data, b->len);
+        b->heap = 1;
+    }
     b->data = nd;
     b->cap = ncap;
     return 0;
 }
 
-static int buf_put_u8(struct buf *b, uint8_t v) {
+static void buf_free(struct buf *b) {
+    if (b->heap)
+        free(b->data);
+}
+
+static inline int buf_put_u8(struct buf *b, uint8_t v) {
     if (buf_reserve(b, 1) < 0)
         return -1;
     b->data[b->len++] = v;
     return 0;
 }
 
-static int buf_put_be32(struct buf *b, uint32_t v) {
+static inline int buf_put_be32(struct buf *b, uint32_t v) {
     if (buf_reserve(b, 4) < 0)
         return -1;
-    b->data[b->len++] = (uint8_t)(v >> 24);
-    b->data[b->len++] = (uint8_t)(v >> 16);
-    b->data[b->len++] = (uint8_t)(v >> 8);
-    b->data[b->len++] = (uint8_t)(v);
+    uint8_t *d = b->data + b->len;
+    d[0] = (uint8_t)(v >> 24);
+    d[1] = (uint8_t)(v >> 16);
+    d[2] = (uint8_t)(v >> 8);
+    d[3] = (uint8_t)(v);
+    b->len += 4;
     return 0;
 }
 
-static int buf_put_be16(struct buf *b, uint16_t v) {
-    if (buf_reserve(b, 2) < 0)
-        return -1;
-    b->data[b->len++] = (uint8_t)(v >> 8);
-    b->data[b->len++] = (uint8_t)(v);
-    return 0;
+static inline void put_be16_unchecked(uint8_t *d, uint16_t v) {
+    d[0] = (uint8_t)(v >> 8);
+    d[1] = (uint8_t)(v);
 }
 
-/* Encode UTF-8 string as QDataStream QString (be32 byte_len + UTF-16BE units). */
+/*
+ * Encode UTF-8 string as QDataStream QString (be32 byte_len + UTF-16BE).
+ * AVX2 fast-path widens 16 ASCII bytes -> 16 big-endian UTF-16 code units
+ * per iteration (vpmovmskb check + vpunpcklbw/vpunpckhbw with zero register),
+ * dropping to the scalar UTF-8 decoder only for non-ASCII or tail bytes.
+ */
 static int buf_put_qstring_utf8(struct buf *b, const char *s) {
     size_t len_pos = b->len;
     if (buf_put_be32(b, 0) < 0)
         return -1;
 
+    size_t slen = strlen(s);
+    /* Worst-case UTF-8 -> UTF-16BE expansion is 2 bytes per UTF-8 byte. */
+    if (buf_reserve(b, slen * 2) < 0)
+        return -1;
+
     const uint8_t *p = (const uint8_t *)s;
+    const uint8_t *end = p + slen;
+    uint8_t *out = b->data + b->len;
     size_t start = b->len;
-    while (*p) {
+
+#ifdef __AVX2__
+    const __m256i zero256 = _mm256_setzero_si256();
+    while (p + 32 <= end) {
+        __m256i c = _mm256_loadu_si256((const __m256i *)p);
+        if (_mm256_movemask_epi8(c) != 0)
+            break;
+        /* Permute 64-bit lanes [0,2,1,3] so unpacklo/hi produce contiguous BE UTF-16. */
+        __m256i q = _mm256_permute4x64_epi64(c, 0xD8);
+        __m256i lo = _mm256_unpacklo_epi8(zero256, q);
+        __m256i hi = _mm256_unpackhi_epi8(zero256, q);
+        _mm256_storeu_si256((__m256i *)out, lo);
+        _mm256_storeu_si256((__m256i *)(out + 32), hi);
+        p += 32;
+        out += 64;
+    }
+    const __m128i zero128 = _mm_setzero_si128();
+    while (p + 16 <= end) {
+        __m128i chunk = _mm_loadu_si128((const __m128i *)p);
+        if (_mm_movemask_epi8(chunk) != 0)
+            break;
+        __m128i lo = _mm_unpacklo_epi8(zero128, chunk);
+        __m128i hi = _mm_unpackhi_epi8(zero128, chunk);
+        _mm_storeu_si128((__m128i *)out, lo);
+        _mm_storeu_si128((__m128i *)(out + 16), hi);
+        p += 16;
+        out += 32;
+    }
+#endif
+
+    while (p < end) {
+        uint8_t c0 = *p;
+        if (c0 < 0x80) {
+            out[0] = 0;
+            out[1] = c0;
+            out += 2;
+            p++;
+            continue;
+        }
         uint32_t cp;
-        if (*p < 0x80) {
-            cp = *p++;
-        } else if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
+        if ((c0 & 0xE0) == 0xC0 && p + 1 < end && (p[1] & 0xC0) == 0x80) {
+            cp = ((uint32_t)(c0 & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
             p += 2;
-        } else if ((*p & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) |
+        } else if ((c0 & 0xF0) == 0xE0 && p + 2 < end && (p[1] & 0xC0) == 0x80 &&
+                   (p[2] & 0xC0) == 0x80) {
+            cp = ((uint32_t)(c0 & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) |
                  (uint32_t)(p[2] & 0x3F);
             p += 3;
-        } else if ((*p & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 &&
-                   (p[3] & 0xC0) == 0x80) {
-            cp = ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) |
+        } else if ((c0 & 0xF8) == 0xF0 && p + 3 < end && (p[1] & 0xC0) == 0x80 &&
+                   (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+            cp = ((uint32_t)(c0 & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) |
                  ((uint32_t)(p[2] & 0x3F) << 6) | (uint32_t)(p[3] & 0x3F);
             p += 4;
         } else {
@@ -103,22 +173,23 @@ static int buf_put_qstring_utf8(struct buf *b, const char *s) {
         }
 
         if (cp <= 0xFFFF) {
-            if (buf_put_be16(b, (uint16_t)cp) < 0)
-                return -1;
+            put_be16_unchecked(out, (uint16_t)cp);
+            out += 2;
         } else {
             cp -= 0x10000;
-            uint16_t hi = (uint16_t)(0xD800 | (cp >> 10));
-            uint16_t lo = (uint16_t)(0xDC00 | (cp & 0x3FF));
-            if (buf_put_be16(b, hi) < 0 || buf_put_be16(b, lo) < 0)
-                return -1;
+            put_be16_unchecked(out, (uint16_t)(0xD800 | (cp >> 10)));
+            put_be16_unchecked(out + 2, (uint16_t)(0xDC00 | (cp & 0x3FF)));
+            out += 4;
         }
     }
 
+    b->len = (size_t)(out - b->data);
     uint32_t byte_len = (uint32_t)(b->len - start);
-    b->data[len_pos + 0] = (uint8_t)(byte_len >> 24);
-    b->data[len_pos + 1] = (uint8_t)(byte_len >> 16);
-    b->data[len_pos + 2] = (uint8_t)(byte_len >> 8);
-    b->data[len_pos + 3] = (uint8_t)(byte_len);
+    uint8_t *lp = b->data + len_pos;
+    lp[0] = (uint8_t)(byte_len >> 24);
+    lp[1] = (uint8_t)(byte_len >> 16);
+    lp[2] = (uint8_t)(byte_len >> 8);
+    lp[3] = (uint8_t)(byte_len);
     return 0;
 }
 
@@ -152,23 +223,52 @@ static int read_exact(int fd, uint8_t *data, size_t len) {
     return 0;
 }
 
-static uint32_t get_be32(const uint8_t *p) {
+static inline uint32_t get_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-static uint16_t get_be16(const uint8_t *p) {
+static inline uint16_t get_be16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
 }
 
-/* Decode UTF-16BE bytes to UTF-8 and write to stdout. */
-static int write_utf16be_as_utf8(const uint8_t *src, size_t byte_len, FILE *out) {
+/*
+ * Decode UTF-16BE bytes to UTF-8 and write to stdout.
+ * AVX2 fast-path checks 16 UTF-16BE units (32 bytes) at once: if every high byte
+ * is 0x00 and every low byte is ASCII (< 0x80), packs them to 16 UTF-8 bytes
+ * with vpshufb + vpermq in a few cycles.
+ */
+static int write_utf16be_as_utf8(const uint8_t *src, size_t byte_len, int out_fd) {
     if (byte_len == 0)
         return 0;
 
-    uint8_t stack_buf[1024];
+    uint8_t stack_buf[4096];
     size_t pos = 0;
     size_t i = 0;
+
+#ifdef __AVX2__
+    /* Check high bytes == 0 and low bytes < 0x80 (mask 0xFF80 on BE u16 = 0x80FF in LE memory). */
+    const __m256i non_ascii_mask = _mm256_set1_epi16((short)0x80FF);
+    while (i + 64 <= byte_len) {
+        if (pos + 32 >= sizeof(stack_buf)) {
+            if (write_all(out_fd, stack_buf, pos) < 0)
+                return -1;
+            pos = 0;
+        }
+        __m256i v0 = _mm256_loadu_si256((const __m256i *)(src + i));
+        __m256i v1 = _mm256_loadu_si256((const __m256i *)(src + i + 32));
+        if (!_mm256_testz_si256(_mm256_or_si256(v0, v1), non_ascii_mask))
+            break;
+        /* BE 0x00XX appears as LE 0xXX00 -> shift right 8 -> 0x00XX -> packuswb -> 32 ASCII bytes. */
+        __m256i w0 = _mm256_srli_epi16(v0, 8);
+        __m256i w1 = _mm256_srli_epi16(v1, 8);
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packus_epi16(w0, w1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(stack_buf + pos), packed);
+        pos += 32;
+        i += 64;
+    }
+#endif
+
     while (i + 1 < byte_len) {
         uint16_t u1 = get_be16(src + i);
         i += 2;
@@ -181,8 +281,8 @@ static int write_utf16be_as_utf8(const uint8_t *src, size_t byte_len, FILE *out)
             }
         }
 
-        if (pos + 4 >= sizeof(stack_buf)) {
-            if (fwrite(stack_buf, 1, pos, out) != pos)
+        if (pos + 5 >= sizeof(stack_buf)) {
+            if (write_all(out_fd, stack_buf, pos) < 0)
                 return -1;
             pos = 0;
         }
@@ -204,10 +304,8 @@ static int write_utf16be_as_utf8(const uint8_t *src, size_t byte_len, FILE *out)
         }
     }
 
-    if (pos > 0 && fwrite(stack_buf, 1, pos, out) != pos)
-        return -1;
-    fputc('\n', out);
-    return fflush(out) == 0 ? 0 : -1;
+    stack_buf[pos++] = '\n';
+    return write_all(out_fd, stack_buf, pos);
 }
 
 static int connect_unix(const char *path) {
@@ -235,7 +333,6 @@ static int connect_unix(const char *path) {
     return fd;
 }
 
-/* Connect to newest live instance socket in $XDG_RUNTIME_DIR/quickshell/by-shell/<id>. */
 static int connect_shell(const char *shell_id) {
     const char *xdg = getenv("XDG_RUNTIME_DIR");
     if (!xdg || !*xdg)
@@ -279,7 +376,6 @@ static int connect_shell(const char *shell_id) {
     }
     closedir(dir);
 
-    /* Try newest first (simple selection sort, at most 16 entries). */
     for (size_t i = 0; i < ncands; i++) {
         size_t best = i;
         for (size_t j = i + 1; j < ncands; j++) {
@@ -299,7 +395,6 @@ static int connect_shell(const char *shell_id) {
     return -1;
 }
 
-/* Auto-discover a live shell instance whose log.log matches config_name/shell.qml. */
 static int connect_by_config(const char *config_name) {
     const char *xdg = getenv("XDG_RUNTIME_DIR");
     if (!xdg || !*xdg)
@@ -430,7 +525,6 @@ int main(int argc, char **argv) {
     int n_args = argc - i;
     char **args = argv + i;
 
-    /* For non-default configs without an explicit shell ID, delegate directly to qs. */
     if (strcmp(config_name, DEFAULT_CONFIG_NAME) != 0 && !getenv("QS_SHELL_ID") &&
         strcmp(shell_id, DEFAULT_SHELL_ID) == 0) {
         fallback_to_qs(config_name, target, fn, n_args, args);
@@ -444,30 +538,31 @@ int main(int argc, char **argv) {
     if (fd < 0)
         fallback_to_qs(config_name, target, fn, n_args, args);
 
-    struct buf pkt = { 0 };
+    uint8_t pkt_stack[4096];
+    struct buf pkt = { .data = pkt_stack, .len = 0, .cap = sizeof(pkt_stack), .heap = 0 };
     if (buf_put_u8(&pkt, CMD_STRING_CALL) < 0 ||
         buf_put_qstring_utf8(&pkt, target) < 0 ||
         buf_put_qstring_utf8(&pkt, fn) < 0 ||
         buf_put_be32(&pkt, (uint32_t)n_args) < 0) {
-        free(pkt.data);
+        buf_free(&pkt);
         close(fd);
         fallback_to_qs(config_name, target, fn, n_args, args);
     }
 
     for (int a = 0; a < n_args; a++) {
         if (buf_put_qstring_utf8(&pkt, args[a]) < 0) {
-            free(pkt.data);
+            buf_free(&pkt);
             close(fd);
             fallback_to_qs(config_name, target, fn, n_args, args);
         }
     }
 
     if (write_all(fd, pkt.data, pkt.len) < 0) {
-        free(pkt.data);
+        buf_free(&pkt);
         close(fd);
         fallback_to_qs(config_name, target, fn, n_args, args);
     }
-    free(pkt.data);
+    buf_free(&pkt);
 
     uint8_t tag = 0;
     if (read_exact(fd, &tag, 1) < 0) {
@@ -487,18 +582,21 @@ int main(int argc, char **argv) {
         uint32_t byte_len = get_be32(hdr + 1);
         if (is_void || byte_len == 0xFFFFFFFFu || byte_len == 0) {
             if (!is_void && byte_len == 0)
-                putchar('\n');
+                (void)write_all(STDOUT_FILENO, (const uint8_t *)"\n", 1);
             break;
         }
-        uint8_t *payload = malloc(byte_len);
+        uint8_t resp_stack[4096];
+        uint8_t *payload = byte_len <= sizeof(resp_stack) ? resp_stack : malloc(byte_len);
         if (!payload || read_exact(fd, payload, byte_len) < 0) {
-            free(payload);
+            if (payload != resp_stack)
+                free(payload);
             rc = 1;
             break;
         }
-        if (write_utf16be_as_utf8(payload, byte_len, stdout) < 0)
+        if (write_utf16be_as_utf8(payload, byte_len, STDOUT_FILENO) < 0)
             rc = 1;
-        free(payload);
+        if (payload != resp_stack)
+            free(payload);
         break;
     }
     case RESP_NO_CURRENT_GEN:
@@ -514,9 +612,6 @@ int main(int argc, char **argv) {
         rc = 1;
         break;
     case RESP_ARG_PARSE_FAILED:
-        close(fd);
-        fallback_to_qs(config_name, target, fn, n_args, args);
-        break;
     default:
         close(fd);
         fallback_to_qs(config_name, target, fn, n_args, args);

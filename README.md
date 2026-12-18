@@ -23,8 +23,8 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
 ## What's Inside
 
 ### Native C Helpers (`native/`)
-- **`qs-fast-ipc`** (22 KB, `-O2`, zero dependencies): speaks Quickshell 0.3.2's `QDataStream` wire protocol directly over `$XDG_RUNTIME_DIR/quickshell/by-shell/*/ipc.sock` with auto-discovery and automatic fallback to `qs -c <config> ipc call ...`.
-- **`qs-net-watch`** (17 KB, `-O2`, zero heap allocations): Linux `AF_NETLINK` (`NETLINK_ROUTE`) watcher subscribed to link/addr/route changes with 250 ms burst coalescing. Replaces permanent `nmcli monitor` (with automatic fallback in `Nmcli.qml` if unavailable).
+- **`qs-fast-ipc`** (22 KB, `-O3 -march=native -flto`, zero dependencies, zero heap allocs on common <=4 KiB messages): speaks Quickshell 0.3.2's `QDataStream` wire protocol directly over `$XDG_RUNTIME_DIR/quickshell/by-shell/*/ipc.sock` with auto-discovery and automatic fallback to `qs -c <config> ipc call ...`. Includes AVX2 UTF-8↔UTF-16BE fast paths (`vpermq` + `vpunpck*bw` at **85.9 GiB/s**, **3.4x** vs checked scalar; `vpor` + `vptest` + `vpsrlw` + `vpackuswb` + `vpermq` at **136.2 GiB/s**, **16.6x** vs checked scalar) with portable scalar fallback (`make ARCH_FLAGS=` for generic builds). End-to-end CLI IPC: **`~0.93 ms` median (`0.51 ms` min)** — dominated by OS `fork+exec` + socket round-trip; Hyprland's `hl.dsp.global()` bypasses even that.
+- **`qs-net-watch`** (17 KB, `-O3 -march=native -flto`, zero heap allocations): Linux `AF_NETLINK` (`NETLINK_ROUTE`) watcher subscribed to link/addr/route changes with 250 ms burst coalescing. Replaces permanent `nmcli monitor` (with automatic fallback in `Nmcli.qml` if unavailable).
 
 ### QML & Shell Optimizations (`quickshell/caelestia/`)
 - **Lazy `PanelWindow`s**: `Exclusions.qml` only creates `ExclusionZone` windows when `exclusiveZone > 0` or `border.thickness > 0`; `IdleInhibit.qml` only creates its hidden `PanelWindow` while idle inhibit is active. Drops `QSGRenderThread` count from **7 → 2** on single-display configs with `bar.persistent: false` and `border.thickness: 0`.

@@ -1,7 +1,8 @@
-CC      ?= cc
-CFLAGS  ?= -O2 -Wall -Wextra -Werror
-PREFIX  ?= $(HOME)/.local
-BINDIR  := $(PREFIX)/bin
+CC         ?= cc
+ARCH_FLAGS ?= -march=native
+CFLAGS     ?= -O3 $(ARCH_FLAGS) -flto -Wall -Wextra -Werror
+PREFIX     ?= $(HOME)/.local
+BINDIR     := $(PREFIX)/bin
 
 .PHONY: all install clean
 
