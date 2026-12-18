@@ -18,6 +18,7 @@ ColumnLayout {
 
     required property var props
     required property ScreenState screenState
+    readonly property bool hasRecordings: list.count > 0
 
     spacing: 0
 
@@ -156,82 +157,6 @@ ColumnLayout {
             }
             Anim {
                 property: "y"
-            }
-        }
-
-        Loader {
-            asynchronous: true
-            anchors.centerIn: parent
-
-            opacity: list.count === 0 ? 1 : 0
-            active: opacity > 0
-
-            sourceComponent: ColumnLayout {
-                spacing: Tokens.spacing.small
-
-                MaterialIcon {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "scan_delete"
-                    color: Colours.palette.m3outline
-                    fontStyle: Tokens.font.icon.extraLarge
-
-                    opacity: root.props.recordingListExpanded ? 1 : 0
-                    scale: root.props.recordingListExpanded ? 1 : 0
-                    Layout.preferredHeight: root.props.recordingListExpanded ? implicitHeight : 0
-
-                    Behavior on opacity {
-                        Anim {
-                            type: Anim.DefaultEffects
-                        }
-                    }
-
-                    Behavior on scale {
-                        Anim {}
-                    }
-
-                    Behavior on Layout.preferredHeight {
-                        Anim {}
-                    }
-                }
-
-                RowLayout {
-                    spacing: Tokens.spacing.medium
-
-                    MaterialIcon {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "scan_delete"
-                        color: Colours.palette.m3outline
-
-                        opacity: !root.props.recordingListExpanded ? 1 : 0
-                        scale: !root.props.recordingListExpanded ? 1 : 0
-                        Layout.preferredWidth: !root.props.recordingListExpanded ? implicitWidth : 0
-
-                        Behavior on opacity {
-                            Anim {
-                                type: Anim.DefaultEffects
-                            }
-                        }
-
-                        Behavior on scale {
-                            Anim {}
-                        }
-
-                        Behavior on Layout.preferredWidth {
-                            Anim {}
-                        }
-                    }
-
-                    StyledText {
-                        text: Tr.tr("No recordings found")
-                        color: Colours.palette.m3outline
-                    }
-                }
-            }
-
-            Behavior on opacity {
-                Anim {
-                    type: Anim.DefaultEffects
-                }
             }
         }
 

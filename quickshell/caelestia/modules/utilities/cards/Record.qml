@@ -15,7 +15,7 @@ StyledRect {
 
     required property var props
     required property ScreenState screenState
-    readonly property real nonAnimHeight: btnLayout.implicitHeight + listOrControls.implicitHeight + layout.spacing + layout.anchors.margins * 2
+    readonly property real nonAnimHeight: btnLayout.implicitHeight + (listOrControls.hasContent ? listOrControls.implicitHeight + layout.spacing : 0) + layout.anchors.margins * 2
 
     implicitHeight: layout.implicitHeight + layout.anchors.margins * 2
 
@@ -123,7 +123,10 @@ StyledRect {
             id: listOrControls
 
             property bool running: Recorder.running
+            readonly property bool hasContent: running || ((item as RecordingList)?.hasRecordings ?? false)
 
+            // Keep the file model loaded while the empty section is hidden.
+            visible: hasContent
             asynchronous: true
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
