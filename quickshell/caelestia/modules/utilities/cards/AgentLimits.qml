@@ -40,7 +40,6 @@ StyledRect {
         delegate: FileView {
             required property string fileName
             required property string filePath
-            required property date fileModified
             readonly property string agentId: fileName.slice(0, -5)
             readonly property bool included: Usage.isVisible(agentId)
             // Omitted files are complete immediately, so they never block collect().
@@ -49,12 +48,8 @@ StyledRect {
 
             path: included ? filePath : ""
             printErrors: false
-            // Empty collectors only need the folder's modification notifications.
-            watchChanges: !!record
-            onFileModifiedChanged: {
-                if (included && record === null)
-                    reload();
-            }
+            // An atomic replacement can populate an empty collector without changing the folder model.
+            watchChanges: included
             onFileChanged: reload()
             onLoaded: loadedRecord = Usage.parse(agentId, text())
             onLoadFailed: loadedRecord = null
