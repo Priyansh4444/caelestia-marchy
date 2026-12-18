@@ -1,0 +1,71 @@
+# caelestia-marchy
+
+A performance-focused fork of [caelestia-shell](https://github.com/caelestia-dots/shell) (2.6.0) tuned for **Omarchy + Hyprland** — keeping Caelestia's visual design intact while slashing IPC latency, startup subprocesses, thread count, offscreen FBO allocations, runtime warnings, and memory footprint.
+
+## Measured Results
+
+Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop, `eDP-1` `1920x1200 @ 165 Hz`, Quickshell 0.3.2):
+
+| Metric | Stock Caelestia | **caelestia-marchy** | Change |
+| --- | ---: | ---: | ---: |
+| **Hyprland keybind trigger** | `92.7 ms` (`caelestia`) / `21.3 ms` (`qs`) | **`hl.dsp.global()` (zero-fork)** | **No process spawn** |
+| **CLI IPC (`qs-fast-ipc`)** | `21.27 ms` (`qs ipc call`) | **`1.16 ms` median** (`0.76 ms` min) | **18.3x faster** (`80x` vs Python CLI) |
+| **Fresh RSS** | `381 MiB` | **`240.0 MiB`** | **-37%** |
+| **Fresh PSS** | `260 MiB` | **`199.7 MiB`** | **-23%** |
+| **Fresh Anon** | `171 MiB` | **`100.7 MiB`** | **-41%** |
+| **Fresh Threads** | `52` (`7` `QSGRenderThread`) | **`27`** (`2` `QSGRenderThread`) | **-48%** (`-71%` render threads) |
+| **Network watcher** | `nmcli monitor` (`3.75 MiB` PSS / `4` thr) | **`qs-net-watch`** (`0.13 MiB` PSS / `1` thr) | **~28x smaller PSS** |
+| **Launcher first-open spawns** | `caelestia scheme list` + `get -nfv` | **0** (`FileView` + lazy load) | **~200 ms saved** |
+| **Startup brightness probes** | `asdbctl` + `ddcutil` + `brightnessctl` | **0** (direct sysfs `FileView`) | **3 fewer forks** |
+| **NVIDIA EGL libs mapped in `qs`** | `37.3 MiB` RSS (`9.5 MiB` PSS) | **`0`** | **100% eliminated** |
+| **Runtime warnings / binding loops** | 104+/hr `TypeError` + Dashboard binding loop | **`0` / `0`** | **Clean logs** |
+
+## What's Inside
+
+### Native C Helpers (`native/`)
+- **`qs-fast-ipc`** (22 KB, `-O2`, zero dependencies): speaks Quickshell 0.3.2's `QDataStream` wire protocol directly over `$XDG_RUNTIME_DIR/quickshell/by-shell/*/ipc.sock` with auto-discovery and automatic fallback to `qs -c <config> ipc call ...`.
+- **`qs-net-watch`** (17 KB, `-O2`, zero heap allocations): Linux `AF_NETLINK` (`NETLINK_ROUTE`) watcher subscribed to link/addr/route changes with 250 ms burst coalescing. Replaces permanent `nmcli monitor` (with automatic fallback in `Nmcli.qml` if unavailable).
+
+### QML & Shell Optimizations (`quickshell/caelestia/`)
+- **Lazy `PanelWindow`s**: `Exclusions.qml` only creates `ExclusionZone` windows when `exclusiveZone > 0` or `border.thickness > 0`; `IdleInhibit.qml` only creates its hidden `PanelWindow` while idle inhibit is active. Drops `QSGRenderThread` count from **7 → 2** on single-display configs with `bar.persistent: false` and `border.thickness: 0`.
+- **On-demand fullscreen FBOs**: gates `layer.enabled` in `Visualiser.qml` (`root.opacity > 0`), `ContentWindow.qml` (`hasVisibleBlob`), and `WallpaperImpl.qml` (`root.transitioning`), and sets `surfaceFormat.opaque: true` in `Background.qml` when `wallpaperEnabled` is `true`.
+- **Lazy `Caelestia.Multimedia` loading**: adds `SmartVisual.qml` + dynamically loaded `VideoVisual.qml` across `WallpaperImpl`, `LockSurface`, `ProfilePic`, `User`, `WallpaperItem`, `WallItem`, and `FolderContents`, avoiding `libQt6MultimediaQuick`, `libcaelestia-multimedia`, and QML plugin loads for static images while preserving video/GIF support.
+- **Zero-spawn `Schemes.qml`**: reads current scheme directly from `~/.local/state/caelestia/scheme.json` via `FileView` and defers `caelestia scheme list` until scheme search is actually used.
+- **Zero-spawn `Brightness.qml`**: reads `/sys/class/backlight/intel_backlight/` via `FileView` (with `brightnessctl` fallback) and skips `asdbctl` / `ddcutil` unless a Studio Display or external monitor is connected.
+- **Notification timer cleanup**: `NotifData.qml` + `ShellState.qml` only run expiry timers on live popups and only run age-string timers while a popup, sidebar, or lock screen is open (eliminating 94 idle timers for 47 persisted notifications).
+- **Leak & warning fixes**:
+  - `TrayMenu.qml`: parent dynamically created submenus to `root` instead of `null` so nested submenus are destroyed on close.
+  - `Nmcli.qml`: `runningChanged` cleanup guard for `activeProcesses`.
+  - `dashboard/Content.qml`: fixed self-referential `Loader.active` binding loop.
+  - `Notification.qml`: null-safe chaining (`modelData?.`) across dismissal bindings.
+  - `shell.qml` & `Weather.qml`: lazy `VPN`, weather timer gated on `dashboard.showWeather`, removed unused `AreaPicker` and duplicate `GoogleSansFlex` `FontLoader`.
+- **Custom zero-subprocess widgets**: `GpuStatus.qml` bar indicator + `SystemStats.qml` popout reading `/sys` and `/proc` directly (dGPU `D3cold`/active state, RAM, loadavg, Tailscale carrier). Defaults to PCI device `0000:01:00.0` — edit the path if your dGPU differs.
+- **Zero-fork shortcut**: `daemons/Shortcuts.qml` exposes `caelestia:launcherToggle` for instant `onPressed` toggling via Hyprland's `hl.dsp.global()`.
+
+### Systemd Drop-ins (`systemd/caelestia-shell.service.d/`)
+- `30-intel-media.conf`: routes Qt FFmpeg HW decode/encode through Intel VAAPI.
+- `40-intel-egl.conf`: pins `__EGL_VENDOR_LIBRARY_FILENAMES` to `50_mesa.json` so `qs` never loads NVIDIA EGL/shader-compiler libraries or probes a sleeping dGPU.
+
+## Install
+
+```bash
+git clone https://github.com/Priyansh4444/caelestia-marchy.git
+cd caelestia-marchy
+./install.sh
+systemctl --user restart caelestia-shell.service
+```
+
+`install.sh` backs up any existing `~/.config/quickshell/caelestia` under `~/.local/state/caelestia-marchy/backups/`, compiles and installs `qs-fast-ipc` and `qs-net-watch` to `~/.local/bin/`, copies the fork, and installs the systemd drop-ins.
+
+For zero-fork Hyprland keybindings, see [hypr/bindings.example.lua](hypr/bindings.example.lua).
+
+## Further Speed Ideas
+- Strip `libQt6Multimedia` link from upstream `caelestia-shell`'s `libcaelestia-models.so` C++ library (the last reason `libQt6Multimedia.so` + `libffmpegmediaplugin.so` still map on startup).
+- Replace `caelestia scheme set` / `wallpaper` Python CLI invocations with a tiny native helper or direct IPC if you switch themes/wallpapers frequently.
+- Optional: set `QT_ACCESSIBILITY=0` / `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=0` in a service drop-in if you do not use AT-SPI screen readers.
+- Optional: cap `QThreadPool::globalInstance()->setMaxThreadCount()` in Quickshell/Caelestia if rapid drawer bursts spike pooled threads.
+- Keep `appearance.transparency.enabled: false`, `border.thickness: 0`, and `bar.persistent: false` in `~/.config/caelestia/shell.json` for minimum FBO and render-thread overhead.
+
+## License
+
+GPL-3.0 — same as upstream [caelestia-shell](https://github.com/caelestia-dots/shell). See [LICENSE](LICENSE).
