@@ -36,7 +36,7 @@ StyledRect {
         RowLayout {
             id: btnLayout
 
-            spacing: Tokens.spacing.medium
+            spacing: 8
 
             StyledRect {
                 implicitWidth: implicitHeight
@@ -67,6 +67,8 @@ StyledRect {
                     Layout.fillWidth: true
                     text: Tr.tr("Screen recorder")
                     font: Tokens.font.body.medium
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 14
                     elide: Text.ElideRight
                 }
 
@@ -82,6 +84,8 @@ StyledRect {
 
             SplitButton {
                 disabled: Recorder.running
+                horizontalPadding: 8
+                verticalPadding: 6
 
                 active: menuItems.find(m => root.props.recordingMode === m.icon + m.text) ?? menuItems[0]
                 menu.onItemSelected: item => root.props.recordingMode = item.icon + item.text
@@ -184,7 +188,7 @@ StyledRect {
         id: recordingControls
 
         RowLayout {
-            spacing: Tokens.spacing.medium
+            spacing: 8
 
             StyledRect {
                 radius: Tokens.rounding.full
@@ -246,6 +250,8 @@ StyledRect {
                     return Tr.tr("Recording for %1").arg(time);
                 }
                 font: Tokens.font.body.medium
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 14
                 elide: Text.ElideMiddle
             }
 
@@ -265,14 +271,6 @@ StyledRect {
                         Recorder.togglePause();
                         internalChecked = Recorder.paused;
                     }
-
-                    implicitWidth: {
-                        // Ensure even size so icon is centered properly
-                        const h = label.implicitHeight + Tokens.padding.large * 2;
-                        if (h % 2 !== 0)
-                            return h + 1;
-                        return h;
-                    }
                 }
 
                 IconButton {
@@ -283,14 +281,6 @@ StyledRect {
                     inactiveOnColour: Colours.palette.m3onError
                     font: Tokens.font.icon.medium
                     onClicked: Recorder.stop()
-
-                    implicitWidth: {
-                        // Ensure even size so icon is centered properly
-                        const h = label.implicitHeight + Tokens.padding.large * 2;
-                        if (h % 2 !== 0)
-                            return h + 1;
-                        return h;
-                    }
                 }
             }
         }

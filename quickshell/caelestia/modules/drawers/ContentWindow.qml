@@ -282,9 +282,7 @@ StyledWindow {
             notifications.transform: Matrix4x4 {
                 matrix: notifsBg.deformMatrix
             }
-            utilities.transform: Matrix4x4 {
-                matrix: utilsBg.deformMatrix
-            }
+            // Keep utilities content untransformed so NativeRendering text stays crisp during open/close.
             popouts.transform: Matrix4x4 {
                 matrix: popoutBg.deformMatrix
             }
