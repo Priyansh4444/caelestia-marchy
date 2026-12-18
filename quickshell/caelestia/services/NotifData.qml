@@ -76,55 +76,7 @@ QtObject {
         }
     }
 
-    readonly property LazyLoader dummyImageLoader: LazyLoader {
-        active: false
-
-        // qmllint disable uncreatable-type
-        PanelWindow {
-            // qmllint enable uncreatable-type
-            implicitWidth: TokenConfig.sizes.notifs.image
-            implicitHeight: TokenConfig.sizes.notifs.image
-            color: "transparent"
-            mask: Region {}
-
-            Image {
-                function tryCache(): void {
-                    if (status !== Image.Ready || width != TokenConfig.sizes.notifs.image || height != TokenConfig.sizes.notifs.image)
-                        return;
-
-                    const cacheKey = notif.appName + notif.summary + notif.notificationId + notif.image;
-                    let h1 = 0xdeadbeef, h2 = 0x41c6ce57, ch;
-                    for (let i = 0; i < cacheKey.length; i++) {
-                        ch = cacheKey.charCodeAt(i);
-                        h1 = Math.imul(h1 ^ ch, 2654435761);
-                        h2 = Math.imul(h2 ^ ch, 1597334677);
-                    }
-                    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
-                    h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-                    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
-                    h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-                    const hash = (h2 >>> 0).toString(16).padStart(8, 0) + (h1 >>> 0).toString(16).padStart(8, 0);
-
-                    const cache = `${Paths.notifimagecache}/${hash}.png`;
-                    CUtils.saveItem(this, Qt.resolvedUrl(cache), () => {
-                        notif.image = cache;
-                        notif.dummyImageLoader.active = false;
-                    });
-                }
-
-                anchors.fill: parent
-                source: Qt.resolvedUrl(notif.image)
-                fillMode: Image.PreserveAspectCrop
-                cache: false
-                asynchronous: true
-                opacity: 0
-
-                onStatusChanged: tryCache()
-                onWidthChanged: tryCache()
-                onHeightChanged: tryCache()
-            }
-        }
-    }
+    property LazyLoader dummyImageLoader: null
 
     readonly property Connections conn: Connections {
         function onClosed(): void {
@@ -204,8 +156,12 @@ QtObject {
     }
 
     function maybeTriggerDummyImageLoader(): void {
-        if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache))
-            dummyImageLoader.active = true;
+        if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache)) {
+            if (!dummyImageLoader)
+                dummyImageLoader = Notifs.createImageCacheLoader(notif);
+            if (dummyImageLoader)
+                dummyImageLoader.active = true;
+        }
     }
 
     function lock(item: Item): void {

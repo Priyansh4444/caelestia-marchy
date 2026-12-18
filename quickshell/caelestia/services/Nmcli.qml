@@ -187,6 +187,31 @@ Singleton {
         return iface ? iface.connection : "";
     }
 
+    function callAfter(fn: var, delayMs: int): void {
+        const t = oneShotTimerComp.createObject(root, {
+            interval: Math.max(0, delayMs),
+            cb: fn
+        });
+        t.start();
+    }
+
+    Component {
+        id: oneShotTimerComp
+
+        Timer {
+            property var cb: null
+
+            repeat: false
+            onTriggered: {
+                const fn = cb;
+                cb = null;
+                destroy();
+                if (fn)
+                    fn();
+            }
+        }
+    }
+
     function executeCommand(args: list<string>, callback: var): void {
         const proc = commandProc.createObject(root);
         proc.cmdArgs = ["nmcli", ...args];
@@ -315,10 +340,10 @@ Singleton {
         if (connectionName && connectionName.length > 0) {
             executeCommand([root.nmcliCommandConnection, "up", connectionName], result => {
                 if (result.success) {
-                    Qt.callLater(() => {
+                    callAfter(() => {
                         getEthernetInterfaces(() => {});
                         if (interfaceName && interfaceName.length > 0) {
-                            Qt.callLater(() => {
+                            callAfter(() => {
                                 getEthernetDeviceDetails(interfaceName, () => {});
                             }, 1000);
                         }
@@ -330,9 +355,9 @@ Singleton {
         } else if (interfaceName && interfaceName.length > 0) {
             executeCommand([root.nmcliCommandDevice, "connect", interfaceName], result => {
                 if (result.success) {
-                    Qt.callLater(() => {
+                    callAfter(() => {
                         getEthernetInterfaces(() => {});
-                        Qt.callLater(() => {
+                        callAfter(() => {
                             getEthernetDeviceDetails(interfaceName, () => {});
                         }, 1000);
                     }, 500);
@@ -366,7 +391,7 @@ Singleton {
         executeCommand([root.nmcliCommandConnection, "down", connectionName], result => {
             if (result.success) {
                 root.ethernetDeviceDetails = null;
-                Qt.callLater(() => {
+                callAfter(() => {
                     getEthernetInterfaces(() => {});
                 }, 500);
             }
@@ -472,7 +497,7 @@ Singleton {
 
             if (!result.success && root.pendingConnection && retries < maxRetries) {
                 console.warn(lc, "Connection failed, retrying... (attempt " + (retries + 1) + "/" + maxRetries + ")");
-                Qt.callLater(() => {
+                callAfter(() => {
                     connectWireless(ssid, password, bssid, callback, retries + 1);
                 }, 1000);
             } else if (!result.success && root.pendingConnection) {} else if (result.success && callback) {} else if (!result.success && !root.pendingConnection) {
@@ -513,7 +538,7 @@ Singleton {
         executeCommand([root.nmcliCommandConnection, "show", ssid], result => {
             if (result.success) {
                 executeCommand([root.nmcliCommandConnection, "delete", ssid], deleteResult => {
-                    Qt.callLater(() => {
+                    callAfter(() => {
                         if (callback)
                             callback();
                     }, 300);
@@ -802,7 +827,7 @@ Singleton {
 
         executeCommand([root.nmcliCommandConnection, "delete", connectionName], result => {
             if (result.success) {
-                Qt.callLater(() => {
+                callAfter(() => {
                     loadSavedConnections(() => {});
                 }, 500);
             }
@@ -1298,8 +1323,8 @@ Singleton {
             root.ethernetSpeed = "";
             return;
         }
-        speedProc.command = ["sh", "-c", `cat /sys/class/net/${interfaceName}/speed 2>/dev/null`];
-        speedProc.running = true;
+        speedFile.path = `/sys/class/net/${interfaceName}/speed`;
+        speedFile.reload();
     }
 
     function getEthernetDataUsage(interfaceName: string, callback: var): void {
@@ -1308,10 +1333,13 @@ Singleton {
                 callback("");
             return;
         }
-        dataUsageProc.iface = interfaceName;
-        dataUsageProc.cb = callback;
-        dataUsageProc.command = ["sh", "-c", `cat /sys/class/net/${interfaceName}/statistics/rx_bytes /sys/class/net/${interfaceName}/statistics/tx_bytes 2>/dev/null`];
-        dataUsageProc.running = true;
+        root.dataUsageCb = callback ?? null;
+        root.rxBytes = -1;
+        root.txBytes = -1;
+        rxBytesFile.path = `/sys/class/net/${interfaceName}/statistics/rx_bytes`;
+        txBytesFile.path = `/sys/class/net/${interfaceName}/statistics/tx_bytes`;
+        rxBytesFile.reload();
+        txBytesFile.reload();
     }
 
     function getEthernetDeviceDetails(interfaceName: string, callback: var): void {
@@ -1398,7 +1426,7 @@ Singleton {
             const newActive = root.active;
 
             if (newActive && newActive.active) {
-                Qt.callLater(() => {
+                callAfter(() => {
                     if (root.wirelessInterfaces.length > 0) {
                         const activeWireless = root.wirelessInterfaces.find(iface => {
                             return isConnectedState(iface.state);
@@ -1425,7 +1453,7 @@ Singleton {
             getWirelessInterfaces(() => {});
             getEthernetInterfaces(() => {
                 if (root.activeEthernet && root.activeEthernet.connected) {
-                    Qt.callLater(() => {
+                    callAfter(() => {
                         getEthernetDeviceDetails(root.activeEthernet.iface, () => {});
                     }, 500);
                 }
@@ -1439,7 +1467,7 @@ Singleton {
         loadSavedConnections(() => {});
         getEthernetInterfaces(() => {});
 
-        Qt.callLater(() => {
+        callAfter(() => {
             if (root.wirelessInterfaces.length > 0) {
                 const activeWireless = root.wirelessInterfaces.find(iface => {
                     return isConnectedState(iface.state);
@@ -1655,47 +1683,88 @@ Singleton {
         }
     }
 
-    Process {
-        id: dataUsageProc
+    property var dataUsageCb: null
+    property real rxBytes: -1
+    property real txBytes: -1
 
-        property string iface
-        property var cb
+    function finalizeDataUsage(): void {
+        if (rxBytes < 0 || txBytes < 0)
+            return;
+        const human = Units.formatBytes(rxBytes + txBytes);
+        root.ethernetDataUsage = human;
+        const cb = root.dataUsageCb;
+        root.dataUsageCb = null;
+        if (cb)
+            cb(human);
+    }
 
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const nums = text.trim().split("\n").map(n => parseInt(n.trim(), 10)).filter(n => !isNaN(n));
-                if (nums.length < 2) {
-                    if (dataUsageProc.cb)
-                        dataUsageProc.cb("");
-                    return;
-                }
-                const human = Units.formatBytes(nums[0] + nums[1]);
-                root.ethernetDataUsage = human;
-                if (dataUsageProc.cb)
-                    dataUsageProc.cb(human);
+    FileView {
+        id: rxBytesFile
+
+        printErrors: false
+        onLoaded: {
+            const v = parseInt(text().trim(), 10);
+            if (isNaN(v)) {
+                const cb = root.dataUsageCb;
+                root.dataUsageCb = null;
+                if (cb)
+                    cb("");
+                return;
             }
+            root.rxBytes = v;
+            root.finalizeDataUsage();
+        }
+        onLoadFailed: {
+            const cb = root.dataUsageCb;
+            root.dataUsageCb = null;
+            if (cb)
+                cb("");
         }
     }
 
-    Process {
-        id: speedProc
+    FileView {
+        id: txBytesFile
 
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const mbit = parseInt(text.trim(), 10);
-                // Disconnected/virtual interfaces report -1 or nothing.
-                if (isNaN(mbit) || mbit <= 0) {
-                    root.ethernetSpeed = "";
-                } else if (mbit >= 1000) {
-                    const gbps = mbit / 1000;
-                    // TRANSLATORS: %1 = a number
-                    root.ethernetSpeed = Tr.tr("%1 Gbps").arg(Number.isInteger(gbps) ? gbps : gbps.toFixed(1));
-                } else {
-                    // TRANSLATORS: %1 = a number
-                    root.ethernetSpeed = Tr.tr("%1 Mbps").arg(mbit);
-                }
+        printErrors: false
+        onLoaded: {
+            const v = parseInt(text().trim(), 10);
+            if (isNaN(v)) {
+                const cb = root.dataUsageCb;
+                root.dataUsageCb = null;
+                if (cb)
+                    cb("");
+                return;
+            }
+            root.txBytes = v;
+            root.finalizeDataUsage();
+        }
+        onLoadFailed: {
+            const cb = root.dataUsageCb;
+            root.dataUsageCb = null;
+            if (cb)
+                cb("");
+        }
+    }
+
+    FileView {
+        id: speedFile
+
+        printErrors: false
+        onLoaded: {
+            const mbit = parseInt(text().trim(), 10);
+            // Disconnected/virtual interfaces report -1 or nothing.
+            if (isNaN(mbit) || mbit <= 0) {
+                root.ethernetSpeed = "";
+            } else if (mbit >= 1000) {
+                const gbps = mbit / 1000;
+                // TRANSLATORS: %1 = a number
+                root.ethernetSpeed = Tr.tr("%1 Gbps").arg(Number.isInteger(gbps) ? gbps : gbps.toFixed(1));
+            } else {
+                // TRANSLATORS: %1 = a number
+                root.ethernetSpeed = Tr.tr("%1 Mbps").arg(mbit);
             }
         }
+        onLoadFailed: root.ethernetSpeed = ""
     }
 
     Process {

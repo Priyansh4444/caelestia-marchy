@@ -32,6 +32,8 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
 - **Lazy `Caelestia.Multimedia` loading**: adds `SmartVisual.qml` + dynamically loaded `VideoVisual.qml` across `WallpaperImpl`, `LockSurface`, `ProfilePic`, `User`, `WallpaperItem`, `WallItem`, and `FolderContents`, avoiding `libQt6MultimediaQuick`, `libcaelestia-multimedia`, and QML plugin loads for static images while preserving video/GIF support.
 - **Zero-spawn `Schemes.qml`**: reads current scheme directly from `~/.local/state/caelestia/scheme.json` via `FileView` and defers `caelestia scheme list` until scheme search is actually used.
 - **Zero-spawn `Brightness.qml`**: reads `/sys/class/backlight/intel_backlight/` via `FileView` (with `brightnessctl` fallback) and skips `asdbctl` / `ddcutil` unless a Studio Display or external monitor is connected.
+- **Zero-spawn `Nmcli` sysfs reads + real delayed retries**: replaced `sh -c cat /sys/class/net/...` in `getEthernetSpeed` / `getEthernetDataUsage` with direct `FileView`s (`speedFile`, `rxBytesFile`, `txBytesFile`), and fixed **11** upstream `Qt.callLater(fn, delayMs)` calls (which ignored the delay and fired at 0 ms) using a self-destroying `callAfter()` timer helper (plus fixed `bar/popouts/Content.qml:71`).
+- **On-demand notification image cache loader**: moved `dummyImageLoader`'s `LazyLoader { PanelWindow }` out of per-notification instantiation in `NotifData.qml` into a factory helper in `Notifs.qml`, so persisted notifications no longer allocate dozens of idle `LazyLoader`/`PanelWindow` wrappers.
 - **Notification timer cleanup**: `NotifData.qml` + `ShellState.qml` only run expiry timers on live popups and only run age-string timers while a popup, sidebar, or lock screen is open (eliminating 94 idle timers for 47 persisted notifications).
 - **Leak & warning fixes**:
   - `TrayMenu.qml`: parent dynamically created submenus to `root` instead of `null` so nested submenus are destroyed on close.
@@ -45,6 +47,7 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
 ### Systemd Drop-ins (`systemd/caelestia-shell.service.d/`)
 - `30-intel-media.conf`: routes Qt FFmpeg HW decode/encode through Intel VAAPI.
 - `40-intel-egl.conf`: pins `__EGL_VENDOR_LIBRARY_FILENAMES` to `50_mesa.json` so `qs` never loads NVIDIA EGL/shader-compiler libraries or probes a sleeping dGPU.
+- `50-no-a11y.conf`: sets `QT_ACCESSIBILITY=0` and `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=0` for the shell service only (benchmark: config load `490 ms → 399–423 ms`, startup CPU `2.16 s → 1.14 s`; remove if you use a screen reader such as Orca).
 
 ## Install
 

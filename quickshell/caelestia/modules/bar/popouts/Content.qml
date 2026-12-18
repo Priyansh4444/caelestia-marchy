@@ -72,7 +72,7 @@ Item {
                             if (passwordPopout.item && (networkPopout.item as Network)?.passwordNetwork) {
                                 (passwordPopout.item as WirelessPassword).network = (networkPopout.item as Network).passwordNetwork;
                             }
-                        }, 100);
+                        });
                     }
                 }
 
