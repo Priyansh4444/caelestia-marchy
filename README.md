@@ -10,12 +10,12 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
 | --- | ---: | ---: | ---: |
 | **Hyprland keybind trigger** | `92.7 ms` (`caelestia`) / `21.3 ms` (`qs`) | **`hl.dsp.global()` (zero-fork)** | **No process spawn** |
 | **CLI IPC (`qs-fast-ipc`)** | `21.27 ms` (`qs ipc call`) | **`1.16 ms` median** (`0.76 ms` min) | **18.3x faster** (`80x` vs Python CLI) |
-| **Fresh RSS** | `381 MiB` | **`221.3 MiB`** | **-42% (`-160 MiB`)** |
-| **Fresh PSS** | `260 MiB` | **`180.8 MiB`** | **-30% (`-79 MiB`)** |
-| **Fresh Anon** | `171 MiB` | **`88.7 MiB`** | **-48% (`-82 MiB`)** |
-| **Fresh Threads / fds** | `52` (`7` `QSGRenderThread`) / `90+` | **`24`** (`2` `QSGRenderThread`) / **`65`** | **-54% threads** |
-| **Startup CPU** | `1,240–2,159 ms` | **`825 ms`** | **-33% to -62%** |
-| **QtMultimedia / FFmpeg plugin** | Loaded (`libQt6Multimedia` + `ffmpegmediaplugin`) | **`0` mapped** | **100% eliminated** |
+| **Fresh RSS** | `381 MiB` | **`203.6 MiB`** | **-47% (`-177 MiB`)** |
+| **Fresh PSS** | `260 MiB` | **`168.5 MiB`** | **-35% (`-92 MiB`)** |
+| **Fresh Anon** | `171 MiB` | **`85.6 MiB`** | **-50% (`-85 MiB`)** |
+| **Fresh Threads / fds** | `52` (`7` `QSGRenderThread`) / `90+` | **`23`** (`2` `QSGRenderThread`) / **`64`** | **-56% threads** |
+| **Startup CPU** | `1,240–2,159 ms` | **`860 ms`** | **-31% to -60%** |
+| **QtMultimedia / FFmpeg / Aubio / Cava / FFTW / Qalculate / NVIDIA** | All loaded | **`0` mapped** | **100% eliminated** |
 | **Network watcher** | `nmcli monitor` (`3.75 MiB` PSS / `4` thr) | **`qs-net-watch`** (`0.13 MiB` PSS / `1` thr) | **~28x smaller PSS** |
 | **Launcher first-open spawns** | `caelestia scheme list` + `get -nfv` | **0** (`FileView` + lazy load) | **~200 ms saved** |
 | **Startup brightness probes** | `asdbctl` + `ddcutil` + `brightnessctl` | **0** (direct sysfs `FileView`) | **3 fewer forks** |
@@ -43,12 +43,15 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
   - `dashboard/Content.qml`: fixed self-referential `Loader.active` binding loop.
   - `Notification.qml`: null-safe chaining (`modelData?.`) across dismissal bindings.
   - `shell.qml` & `Weather.qml`: lazy `VPN`, weather timer gated on `dashboard.showWeather`, removed unused `AreaPicker` and duplicate `GoogleSansFlex` `FontLoader`.
-- **Custom zero-subprocess widgets**: `GpuStatus.qml` bar indicator + `SystemStats.qml` popout reading `/sys` and `/proc` directly (dGPU `D3cold`/active state, RAM, loadavg, Tailscale carrier). Defaults to PCI device `0000:01:00.0` — edit the path if your dGPU differs.
+- **Custom zero-subprocess widgets**:
+  - `GpuStatus.qml` bar indicator + `SystemStats.qml` popout reading `/sys` and `/proc` directly (dGPU `D3cold`/active state, RAM, loadavg, Tailscale carrier). Defaults to PCI device `0000:01:00.0` — edit the path if your dGPU differs.
+  - `modules/utilities/cards/AgentLimits.qml`: zero-polling AI agent quota card in the bottom-right `Utilities` panel (`SUPER + I`) watching Omarchy's `~/.local/state/omarchy/agents/usage/{codex,claude,grok,amp}.json` via `FileView`, with slim progress bars (`m3error` at ≥85%), reset countdowns, and a refresh button running `omarchy agent usage update --limits-only`.
 - **Zero-fork shortcut**: `daemons/Shortcuts.qml` exposes `caelestia:launcherToggle` for instant `onPressed` toggling via Hyprland's `hl.dsp.global()`.
 
 ### Native Arrow Lake C++ Plugins (`patches/` + `build-native-plugins.sh`)
 Rebuilds `caelestia-shell` 2.6.0's C++ QML plugins locally with `-O3 -march=native -mtune=native -fno-semantic-interposition`, `IPO/LTO`, and `-Wl,-O1,--as-needed,-z,now` into `~/.local/opt/caelestia-arrowlake/qml` (loaded cleanly via `QML_IMPORT_PATH` + `$ORIGIN:$ORIGIN/../lib` RUNPATHs — no `sudo`, no `LD_LIBRARY_PATH`, `/usr/lib` untouched). Patch contents (`patches/caelestia-shell-2.6.0-perf.patch`):
 - **QtMultimedia-free `libcaelestia-models.so`**: replaces `QMediaFormat::supportedFileFormats()` with cached `QMimeDatabase().allMimeTypes()` + cached `QImageReader::supportedImageFormats()`. Eliminates `libQt6Multimedia.so`, `libffmpegmediaplugin.so`, and `libswscale.so` from startup (`Caelestia.Multimedia` stays available for lazy video wallpapers).
+- **`dlopen`-split `aubio`, `cava`, and `libqalculate`**: moves them into tiny sibling shims (`libcaelestia-aubio.so` 16 KB, `libcaelestia-cava.so` 15 KB, `libcaelestia-qalc.so` 22 KB) loaded lazily via `dladdr` + `dlopen` only on first use. Drops `libaubio`, `libcava`, `libfftw3`, `libfftw3f`, `libqalculate`, `libavcodec`, `libavformat`, `libavutil`, `libswresample`, `libx265`, `librav1e`, `libdav1d`, `libsrt`, `libdvdnav`, `libdvdread`, `libSDL3`, `libsndfile`, and `libsamplerate` completely from startup and idle memory.
 - **Lazy DSP threads & allocations**: `AudioProvider` defers starting its dedicated `QThread` until first `Service::ref()` (with leak-safe destructor); `BeatProcessor` and `CavaProcessor` defer `aubio_tempo` / `cava_init` allocations until processing starts.
 - **PipeWire paused-stream 100 Hz bug fix**: `PipeWireWorker::handleTimeout` replaces the broken `expirations < 10` check with a real `m_pausedTicks` counter so paused streams actually enter idle mode.
 - **Deferred `HyprExtras::refreshOptions()`**: skips fetching/parsing 410 Hyprland option descriptions (~90 KB) on startup.

@@ -1,3 +1,216 @@
+--- a/plugin/src/Caelestia/CMakeLists.txt
++++ b/plugin/src/Caelestia/CMakeLists.txt
+@@ -11,10 +11,14 @@
+         Qt::Gui
+         Qt::Quick
+         Qt::Concurrent
+-        PkgConfig::Qalculate
++        dl
+ )
+ target_link_libraries(caelestia-core PUBLIC caelestia-util)
+ 
++add_library(caelestia-qalc SHARED qalc_shim.cpp)
++target_link_libraries(caelestia-qalc PRIVATE PkgConfig::Qalculate)
++install(TARGETS caelestia-qalc LIBRARY DESTINATION "${INSTALL_QMLDIR}/Caelestia/lib")
++
+ # Bake the shell version in so CUtils can expose it without spawning a process
+ target_compile_definitions(caelestia-core PRIVATE CAELESTIA_VERSION="${VERSION}")
+ 
+--- a/plugin/src/Caelestia/qalculator.cpp
++++ b/plugin/src/Caelestia/qalculator.cpp
+@@ -3,7 +3,8 @@
+ #include <qstringlist.h>
+ #include <qtconcurrentrun.h>
+ 
+-#include <libqalculate/qalculate.h>
++#include <dlfcn.h>
++#include <string>
+ 
+ #include "util/i18n.hpp"
+ 
+@@ -12,19 +13,43 @@
+ using Qt::StringLiterals::operator""_s;
+ using util::i18n::mark;
+ 
++namespace {
++
++struct QalcApi {
++    void* handle = nullptr;
++    int (*eval)(const char*, char**, char**, char**) = nullptr;
++    void (*freeStr)(char*) = nullptr;
++    bool attempted = false;
++};
++
++QalcApi& qalcApi() {
++    static QalcApi api;
++    if (!api.attempted) {
++        api.attempted = true;
++        Dl_info info{};
++        std::string path = "libcaelestia-qalc.so";
++        if (dladdr(reinterpret_cast<void*>(&qalcApi), &info) && info.dli_fname) {
++            std::string self(info.dli_fname);
++            auto pos = self.find_last_of('/');
++            if (pos != std::string::npos)
++                path = self.substr(0, pos + 1) + "libcaelestia-qalc.so";
++        }
++        api.handle = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
++        if (api.handle) {
++            api.eval = reinterpret_cast<decltype(api.eval)>(dlsym(api.handle, "caelestia_qalc_eval"));
++            api.freeStr = reinterpret_cast<decltype(api.freeStr)>(dlsym(api.handle, "caelestia_qalc_free"));
++        }
++    }
++    return api;
++}
++
++} // namespace
++
+ QMutex Qalculator::s_calculatorMutex;
+ 
+ Qalculator::Qalculator(QObject* parent)
+     : QObject(parent) {
+-    if (!CALCULATOR) {
+-        // Calculator constructor sets the global `calculator` pointer (CALCULATOR macro),
+-        // but we need to assign it to a var so compiler doesn't flag it as a leak
+-        static const auto* s_instance = new Calculator();
+-        Q_UNUSED(s_instance)
+-        CALCULATOR->loadExchangeRates();
+-        CALCULATOR->loadGlobalDefinitions();
+-        CALCULATOR->loadLocalDefinitions();
+-    }
++    // Defer loading libqalculate + definitions until the first calculation.
+ }
+ 
+ QString Qalculator::eval(const QString& expr, bool printExpr) {
+@@ -69,39 +94,34 @@
+ QPair<QString, QString> Qalculator::evaluate(const QString& expr) {
+     const QMutexLocker locker(&s_calculatorMutex);
+ 
+-    const EvaluationOptions eo;
+-    PrintOptions po;
+-    po.interval_display = INTERVAL_DISPLAY_SIGNIFICANT_DIGITS;
+-
+-    std::string parsed;
+-    const std::string result = CALCULATOR->calculateAndPrint(
+-        CALCULATOR->unlocalizeExpression(expr.toStdString(), eo.parse_options), 100, eo, po, &parsed);
+-
+-    QStringList messages;
+-    bool hasError = false;
+-    bool hasWarning = false;
+-    while (CALCULATOR->message()) {
+-        const auto* msg = CALCULATOR->message();
+-        if (!msg->message().empty()) {
+-            hasError = hasError || msg->type() == MESSAGE_ERROR;
+-            hasWarning = hasWarning || msg->type() == MESSAGE_WARNING;
+-            messages << QString::fromStdString(msg->message());
+-        }
+-        CALCULATOR->nextMessage();
++    auto& api = qalcApi();
++    if (!api.eval || !api.freeStr) {
++        return { mark(u"error: %1"_s, { u"qalculate unavailable"_s }), u"qalculate unavailable"_s };
+     }
+ 
+-    if (!messages.isEmpty()) {
+-        const auto joined = messages.join(u"; "_s);
+-        if (hasError)
+-            // TRANSLATORS: %1 = a message from Qalculate, we don't translate it
++    const QByteArray utf8 = expr.toUtf8();
++    char* parsed = nullptr;
++    char* result = nullptr;
++    char* msgs = nullptr;
++    const int status = api.eval(utf8.constData(), &parsed, &result, &msgs);
++
++    if (msgs) {
++        const QString joined = QString::fromUtf8(msgs);
++        api.freeStr(msgs);
++        if (parsed) api.freeStr(parsed);
++        if (result) api.freeStr(result);
++        if (status == 2)
+             return { mark(u"error: %1"_s, { joined }), joined };
+-        if (hasWarning)
+-            // TRANSLATORS: %1 = a message from Qalculate, we don't translate it
++        if (status == 1)
+             return { mark(u"warning: %1"_s, { joined }), joined };
+         return { joined, joined };
+     }
+ 
+-    return { u"%1 = %2"_s.arg(parsed).arg(result), QString::fromStdString(result) };
++    const QString parsedStr = parsed ? QString::fromUtf8(parsed) : QString{};
++    const QString resultStr = result ? QString::fromUtf8(result) : QString{};
++    if (parsed) api.freeStr(parsed);
++    if (result) api.freeStr(result);
++    return { u"%1 = %2"_s.arg(parsedStr).arg(resultStr), resultStr };
+ }
+ 
+ void Qalculator::applyResult(quint64 gen, const QPair<QString, QString>& result) {
+--- a/plugin/src/Caelestia/qalc_shim.cpp
++++ b/plugin/src/Caelestia/qalc_shim.cpp
+@@ -0,0 +1,66 @@
++#include <libqalculate/qalculate.h>
++
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++static char* dup_str(const std::string& s) {
++    char* p = static_cast<char*>(std::malloc(s.size() + 1));
++    if (p)
++        std::memcpy(p, s.c_str(), s.size() + 1);
++    return p;
++}
++
++extern "C" {
++
++void caelestia_qalc_free(char* p) {
++    std::free(p);
++}
++
++// Returns 0 = ok, 1 = warning, 2 = error
++int caelestia_qalc_eval(const char* expr, char** out_parsed, char** out_result, char** out_msgs) {
++    if (!CALCULATOR) {
++        static Calculator* s_instance = new Calculator();
++        (void)s_instance;
++        CALCULATOR->loadExchangeRates();
++        CALCULATOR->loadGlobalDefinitions();
++        CALCULATOR->loadLocalDefinitions();
++    }
++
++    const EvaluationOptions eo;
++    PrintOptions po;
++    po.interval_display = INTERVAL_DISPLAY_SIGNIFICANT_DIGITS;
++
++    std::string parsed;
++    const std::string result = CALCULATOR->calculateAndPrint(
++        CALCULATOR->unlocalizeExpression(expr, eo.parse_options), 100, eo, po, &parsed);
++
++    std::string msgs;
++    bool has_error = false;
++    bool has_warning = false;
++    while (CALCULATOR->message()) {
++        const auto* msg = CALCULATOR->message();
++        if (!msg->message().empty()) {
++            has_error = has_error || msg->type() == MESSAGE_ERROR;
++            has_warning = has_warning || msg->type() == MESSAGE_WARNING;
++            if (!msgs.empty())
++                msgs += "; ";
++            msgs += msg->message();
++        }
++        CALCULATOR->nextMessage();
++    }
++
++    if (!msgs.empty()) {
++        *out_msgs = dup_str(msgs);
++        *out_parsed = nullptr;
++        *out_result = nullptr;
++        return has_error ? 2 : (has_warning ? 1 : 0);
++    }
++
++    *out_msgs = nullptr;
++    *out_parsed = dup_str(parsed);
++    *out_result = dup_str(result);
++    return 0;
++}
++
++} // extern "C"
 --- a/plugin/src/Caelestia/Models/CMakeLists.txt
 +++ b/plugin/src/Caelestia/Models/CMakeLists.txt
 @@ -5,7 +5,6 @@
@@ -83,6 +296,29 @@
      } else {
          m_futureWatcher->setFuture(QtConcurrent::run([=, this](QPromise<AnalyseResult>& promise) {
              const QImage image(m_source);
+--- a/plugin/src/Caelestia/Services/CMakeLists.txt
++++ b/plugin/src/Caelestia/Services/CMakeLists.txt
+@@ -25,9 +25,8 @@
+         Qt::DBus
+         Qt::Network
+         PkgConfig::Pipewire
+-        PkgConfig::Aubio
+-        PkgConfig::Cava
+         Sensors::Sensors
++        dl
+         caelestia-util
+         caelestia-core
+         caelestia-config
+@@ -35,3 +34,9 @@
+         Caelestia
+         Caelestia.Config
+ )
++
++add_library(caelestia-aubio SHARED aubio_shim.cpp)
++target_link_libraries(caelestia-aubio PRIVATE PkgConfig::Aubio)
++add_library(caelestia-cava SHARED cava_shim.cpp)
++target_link_libraries(caelestia-cava PRIVATE PkgConfig::Cava)
++install(TARGETS caelestia-aubio caelestia-cava LIBRARY DESTINATION "${INSTALL_QMLDIR}/Caelestia/lib")
 --- a/plugin/src/Caelestia/Services/audiocollector.hpp
 +++ b/plugin/src/Caelestia/Services/audiocollector.hpp
 @@ -55,6 +55,7 @@
@@ -169,47 +405,306 @@
      }
  }
  
+--- a/plugin/src/Caelestia/Services/beattracker.hpp
++++ b/plugin/src/Caelestia/Services/beattracker.hpp
+@@ -2,10 +2,10 @@
+ 
+ #include <qqmlintegration.h>
+ 
+-#include <aubio/aubio.h>
+-
+ #include "audioprovider.hpp"
+ 
++using smpl_t = float;
++
+ namespace caelestia::shell::services {
+ 
+ class BeatProcessor : public AudioProcessor {
+@@ -22,9 +22,8 @@
+     void process() override;
+ 
+ private:
+-    aubio_tempo_t* m_tempo;
+-    fvec_t* m_in;
+-    fvec_t* m_out;
++    void* m_ctx = nullptr;
++    float m_buf[512] = {};
+ };
+ 
+ class BeatTracker : public AudioProvider {
 --- a/plugin/src/Caelestia/Services/beattracker.cpp
 +++ b/plugin/src/Caelestia/Services/beattracker.cpp
-@@ -7,9 +7,9 @@
+@@ -1,38 +1,75 @@
+ #include "beattracker.hpp"
  
++#include <dlfcn.h>
++
++#include <cstdint>
++#include <string>
++
+ #include "audiocollector.hpp"
+ #include "audioprovider.hpp"
+ 
+ namespace caelestia::shell::services {
+ 
++namespace {
++
++struct AubioApi {
++    void* handle = nullptr;
++    void* (*create)(uint32_t, uint32_t, uint32_t) = nullptr;
++    void (*destroy)(void*) = nullptr;
++    int (*process)(void*, const float*, uint32_t, float*) = nullptr;
++    bool attempted = false;
++};
++
++AubioApi& aubioApi() {
++    static AubioApi api;
++    if (!api.attempted) {
++        api.attempted = true;
++        Dl_info info{};
++        std::string path = "libcaelestia-aubio.so";
++        if (dladdr(reinterpret_cast<void*>(&aubioApi), &info) && info.dli_fname) {
++            std::string self(info.dli_fname);
++            auto pos = self.find_last_of('/');
++            if (pos != std::string::npos)
++                path = self.substr(0, pos + 1) + "libcaelestia-aubio.so";
++        }
++        api.handle = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
++        if (api.handle) {
++            api.create = reinterpret_cast<decltype(api.create)>(dlsym(api.handle, "caelestia_aubio_create"));
++            api.destroy = reinterpret_cast<decltype(api.destroy)>(dlsym(api.handle, "caelestia_aubio_destroy"));
++            api.process = reinterpret_cast<decltype(api.process)>(dlsym(api.handle, "caelestia_aubio_process"));
++        }
++    }
++    return api;
++}
++
++} // namespace
++
  BeatProcessor::BeatProcessor(QObject* parent)
-     : AudioProcessor(parent)
+-    : AudioProcessor(parent)
 -    , m_tempo(new_aubio_tempo("default", 1024, ac::k_chunkSize, ac::k_sampleRate))
 -    , m_in(new_fvec(ac::k_chunkSize))
 -    , m_out(new_fvec(2)) {};
-+    , m_tempo(nullptr)
-+    , m_in(nullptr)
-+    , m_out(nullptr) {};
++    : AudioProcessor(parent) {}
  
  BeatProcessor::~BeatProcessor() {
-     if (m_tempo) {
-@@ -24,7 +24,12 @@
+-    if (m_tempo) {
+-        del_aubio_tempo(m_tempo);
+-    }
+-    if (m_in) {
+-        del_fvec(m_in);
+-    }
+-    if (m_out) {
+-        del_fvec(m_out);
++    if (m_ctx) {
++        auto& api = aubioApi();
++        if (api.destroy)
++            api.destroy(m_ctx);
+     }
  }
  
  void BeatProcessor::process() {
 -    if (!m_tempo || !m_in) {
-+    if (!m_tempo) {
-+        m_tempo = new_aubio_tempo("default", 1024, ac::k_chunkSize, ac::k_sampleRate);
-+        m_in = new_fvec(ac::k_chunkSize);
-+        m_out = new_fvec(2);
-+    }
-+    if (!m_tempo || !m_in || !m_out) {
++    auto& api = aubioApi();
++    if (!api.create || !api.process)
++        return;
++
++    if (!m_ctx)
++        m_ctx = api.create(1024, ac::k_chunkSize, ac::k_sampleRate);
++    if (!m_ctx)
          return;
-     }
+-    }
  
+-    AudioCollector::instance().readChunk(m_in->data);
++    AudioCollector::instance().readChunk(m_buf);
+ 
+-    aubio_tempo_do(m_tempo, m_in, m_out);
+-    if (!qFuzzyIsNull(m_out->data[0])) {
+-        emit beat(aubio_tempo_get_bpm(m_tempo));
++    float bpm = 0.0f;
++    if (api.process(m_ctx, m_buf, ac::k_chunkSize, &bpm)) {
++        emit beat(bpm);
+     }
+ }
+ 
+--- a/plugin/src/Caelestia/Services/aubio_shim.cpp
++++ b/plugin/src/Caelestia/Services/aubio_shim.cpp
+@@ -0,0 +1,54 @@
++#include <aubio/aubio.h>
++
++#include <cstdint>
++#include <cstring>
++
++struct AubioCtx {
++    aubio_tempo_t* tempo = nullptr;
++    fvec_t* in = nullptr;
++    fvec_t* out = nullptr;
++};
++
++extern "C" {
++
++void* caelestia_aubio_create(uint32_t buf_size, uint32_t hop_size, uint32_t sample_rate) {
++    auto* ctx = new AubioCtx();
++    ctx->tempo = new_aubio_tempo("default", buf_size, hop_size, sample_rate);
++    ctx->in = new_fvec(hop_size);
++    ctx->out = new_fvec(2);
++    if (!ctx->tempo || !ctx->in || !ctx->out) {
++        if (ctx->tempo) del_aubio_tempo(ctx->tempo);
++        if (ctx->in) del_fvec(ctx->in);
++        if (ctx->out) del_fvec(ctx->out);
++        delete ctx;
++        return nullptr;
++    }
++    return ctx;
++}
++
++void caelestia_aubio_destroy(void* ptr) {
++    auto* ctx = static_cast<AubioCtx*>(ptr);
++    if (!ctx) return;
++    if (ctx->tempo) del_aubio_tempo(ctx->tempo);
++    if (ctx->in) del_fvec(ctx->in);
++    if (ctx->out) del_fvec(ctx->out);
++    delete ctx;
++}
++
++int caelestia_aubio_process(void* ptr, const float* samples, uint32_t count, float* out_bpm) {
++    auto* ctx = static_cast<AubioCtx*>(ptr);
++    if (!ctx || !ctx->tempo || !ctx->in || !ctx->out)
++        return 0;
++    const uint32_t n = count < ctx->in->length ? count : ctx->in->length;
++    std::memcpy(ctx->in->data, samples, n * sizeof(float));
++    if (n < ctx->in->length)
++        std::memset(ctx->in->data + n, 0, (ctx->in->length - n) * sizeof(float));
++    aubio_tempo_do(ctx->tempo, ctx->in, ctx->out);
++    if (ctx->out->data[0] != 0.0f) {
++        *out_bpm = aubio_tempo_get_bpm(ctx->tempo);
++        return 1;
++    }
++    return 0;
++}
++
++} // extern "C"
+--- a/plugin/src/Caelestia/Services/cavaprovider.hpp
++++ b/plugin/src/Caelestia/Services/cavaprovider.hpp
+@@ -2,8 +2,6 @@
+ 
+ #include <qqmlintegration.h>
+ 
+-#include <cava/cavacore.h>
+-
+ #include "audioprovider.hpp"
+ 
+ namespace caelestia::shell::services {
+@@ -24,7 +22,7 @@
+     void process() override;
+ 
+ private:
+-    struct cava_plan* m_plan;
++    void* m_plan;
+     double* m_in;
+     double* m_out;
+ 
+@@ -41,7 +39,6 @@
+     QML_ELEMENT
+ 
+     Q_PROPERTY(int bars READ bars WRITE setBars NOTIFY barsChanged)
+-
+     Q_PROPERTY(QVector<double> values READ values NOTIFY valuesChanged)
+ 
+ public:
 --- a/plugin/src/Caelestia/Services/cavaprovider.cpp
 +++ b/plugin/src/Caelestia/Services/cavaprovider.cpp
-@@ -31,6 +31,8 @@
+@@ -2,9 +2,10 @@
+ 
+ #include <qloggingcategory.h>
+ 
+-#include <cava/cavacore.h>
++#include <dlfcn.h>
+ 
+ #include <cstddef>
++#include <string>
+ 
+ #include "audiocollector.hpp"
+ #include "audioprovider.hpp"
+@@ -14,6 +15,36 @@
+ Q_LOGGING_CATEGORY(lcCava, "caelestia.services.cava", QtInfoMsg)
+ Q_LOGGING_CATEGORY(lcCavaProcessor, "caelestia.services.cava.processor", QtInfoMsg)
+ 
++struct CavaApi {
++    void* handle = nullptr;
++    void* (*init)(int, int) = nullptr;
++    void (*execute)(const double*, int, double*, void*) = nullptr;
++    void (*destroy)(void*) = nullptr;
++    bool attempted = false;
++};
++
++CavaApi& cavaApi() {
++    static CavaApi api;
++    if (!api.attempted) {
++        api.attempted = true;
++        Dl_info info{};
++        std::string path = "libcaelestia-cava.so";
++        if (dladdr(reinterpret_cast<void*>(&cavaApi), &info) && info.dli_fname) {
++            std::string self(info.dli_fname);
++            auto pos = self.find_last_of('/');
++            if (pos != std::string::npos)
++                path = self.substr(0, pos + 1) + "libcaelestia-cava.so";
++        }
++        api.handle = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
++        if (api.handle) {
++            api.init = reinterpret_cast<decltype(api.init)>(dlsym(api.handle, "caelestia_cava_init"));
++            api.execute = reinterpret_cast<decltype(api.execute)>(dlsym(api.handle, "caelestia_cava_execute"));
++            api.destroy = reinterpret_cast<decltype(api.destroy)>(dlsym(api.handle, "caelestia_cava_destroy"));
++        }
++    }
++    return api;
++}
++
+ } // namespace
+ 
+ namespace caelestia::shell::services {
+@@ -31,19 +62,19 @@
  }
  
  void CavaProcessor::process() {
+-    if (!m_plan || m_bars == 0 || !m_out) {
 +    if (!m_plan && m_bars > 0)
 +        initCava();
-     if (!m_plan || m_bars == 0 || !m_out) {
++    auto& api = cavaApi();
++    if (!m_plan || m_bars == 0 || !m_out || !api.execute) {
          return;
      }
-@@ -73,7 +75,8 @@
+ 
+     const int count = static_cast<int>(AudioCollector::instance().readChunk(m_in));
+ 
+-    // Process in data via cava
+-    cava_execute(m_in, count, m_out, m_plan);
++    api.execute(m_in, count, m_out, m_plan);
+ 
+-    // Apply monstercat filter
+     QVector<double> values(m_bars);
+ 
+-    // Left to right pass
+     const double inv = 1.0 / 1.5;
+     double carry = 0.0;
+     for (int i = 0; i < m_bars; ++i) {
+@@ -51,14 +82,12 @@
+         values[i] = carry;
+     }
+ 
+-    // Right to left pass and combine
+     carry = 0.0;
+     for (int i = m_bars - 1; i >= 0; --i) {
+         carry = std::max(m_out[i], carry * inv);
+         values[i] = std::max(values[i], carry);
+     }
+ 
+-    // Update values
+     if (values != m_values) {
+         m_values = std::move(values);
+         emit valuesChanged(m_values);
+@@ -73,7 +102,8 @@
  
      if (m_bars != bars) {
          m_bars = bars;
@@ -219,6 +714,54 @@
      }
  }
  
+@@ -84,7 +114,9 @@
+ 
+ void CavaProcessor::cleanup() {
+     if (m_plan) {
+-        cava_destroy(m_plan);
++        auto& api = cavaApi();
++        if (api.destroy)
++            api.destroy(m_plan);
+         m_plan = nullptr;
+     }
+ 
+@@ -99,8 +131,13 @@
+         return;
+     }
+ 
+-    m_plan = cava_init(m_bars, ac::k_sampleRate, 1, 1, 0.85, 50, 10000);
+-    m_out = new double[static_cast<size_t>(m_bars)];
++    auto& api = cavaApi();
++    if (!api.init)
++        return;
++
++    m_plan = api.init(m_bars, ac::k_sampleRate);
++    if (m_plan)
++        m_out = new double[static_cast<size_t>(m_bars)];
+ }
+ 
+ CavaProvider::CavaProvider(QObject* parent)
+--- a/plugin/src/Caelestia/Services/cava_shim.cpp
++++ b/plugin/src/Caelestia/Services/cava_shim.cpp
+@@ -0,0 +1,18 @@
++#include <cava/cavacore.h>
++
++extern "C" {
++
++void* caelestia_cava_init(int bars, int rate) {
++    return cava_init(bars, rate, 1, 1, 0.85, 50, 10000);
++}
++
++void caelestia_cava_execute(const double* in, int count, double* out, void* plan) {
++    cava_execute(const_cast<double*>(in), count, out, static_cast<struct cava_plan*>(plan));
++}
++
++void caelestia_cava_destroy(void* plan) {
++    if (plan)
++        cava_destroy(static_cast<struct cava_plan*>(plan));
++}
++
++} // extern "C"
 --- a/plugin/src/Caelestia/Services/hyprextras.cpp
 +++ b/plugin/src/Caelestia/Services/hyprextras.cpp
 @@ -44,7 +44,7 @@
