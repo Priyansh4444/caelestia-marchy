@@ -38,7 +38,9 @@ StyledRect {
     readonly property int splitIndex: Math.ceil(quickToggles.length / 2)
     readonly property bool needExtraRow: quickToggles.length > 6
 
-    implicitHeight: layout.implicitHeight + Tokens.padding.extraLargeIncreased
+    Accessible.role: Accessible.Grouping
+    Accessible.name: Tr.tr("Quick toggles")
+    implicitHeight: layout.implicitHeight + layout.anchors.topMargin + layout.anchors.bottomMargin
 
     radius: Tokens.rounding.large
     color: Colours.tPalette.m3surfaceContainer
@@ -48,12 +50,9 @@ StyledRect {
 
         anchors.fill: parent
         anchors.margins: Tokens.padding.large
+        anchors.topMargin: Tokens.padding.medium
+        anchors.bottomMargin: Tokens.padding.medium
         spacing: Tokens.spacing.medium
-
-        StyledText {
-            text: Tr.tr("Quick toggles")
-            font: Tokens.font.body.medium
-        }
 
         QuickToggleRow {
             model: root.needExtraRow ? root.quickToggles.slice(0, root.splitIndex) : root.quickToggles
