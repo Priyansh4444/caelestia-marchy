@@ -1,4 +1,8 @@
-const preferred = ["codex", "claude", "agy", "copilot", "devin", "opencode"];
+const preferred = ["codex", "claude", "agy", "opencode"];
+
+function isVisible(id) {
+    return id !== "devin" && id !== "copilot";
+}
 
 function compare(a, b) {
     const ai = preferred.indexOf(a.id);
@@ -53,7 +57,7 @@ function parse(id, raw) {
         return null;
     return {
         id,
-        name: id === "copilot" ? "Copilot" : clean(data.name) || id,
+        name: clean(data.name) || id,
         stale: data.limitsStale === true,
         primary: primary.length ? primary : credits,
         secondary: primary.length ? credits : []

@@ -41,19 +41,23 @@ StyledRect {
             required property string fileName
             required property string filePath
             required property date fileModified
-            property var record
+            readonly property string agentId: fileName.slice(0, -5)
+            readonly property bool included: Usage.isVisible(agentId)
+            // Omitted files are complete immediately, so they never block collect().
+            readonly property var record: included ? loadedRecord : null
+            property var loadedRecord
 
-            path: filePath
+            path: included ? filePath : ""
             printErrors: false
             // Empty collectors only need the folder's modification notifications.
             watchChanges: !!record
             onFileModifiedChanged: {
-                if (record === null)
+                if (included && record === null)
                     reload();
             }
             onFileChanged: reload()
-            onLoaded: record = Usage.parse(fileName.slice(0, -5), text())
-            onLoadFailed: record = null
+            onLoaded: loadedRecord = Usage.parse(agentId, text())
+            onLoadFailed: loadedRecord = null
             onRecordChanged: Qt.callLater(root.collect)
         }
 
@@ -99,8 +103,11 @@ StyledRect {
         command: ["omarchy", "agent", "usage", "update", "--limits-only"]
         onExited: {
             // Collectors replace files by rename, including previously empty records.
-            for (let i = 0; i < readers.count; ++i)
-                readers.objectAt(i)?.reload();
+            for (let i = 0; i < readers.count; ++i) {
+                const reader = readers.objectAt(i);
+                if (reader?.included)
+                    reader.reload();
+            }
         }
     }
 

@@ -49,5 +49,10 @@ test("prioritizes known agents without filtering additional providers", () => {
     const ids = ["z", "devin", "opencode", "agy", "a", "claude", "codex", "copilot"];
     const providers = ids.map(id => parse(id, [{ percent: 0 }]));
     assert.deepEqual(providers.sort(usage.compare).map(p => p.id),
-        ["codex", "claude", "agy", "copilot", "devin", "opencode", "a", "z"]);
+        ["codex", "claude", "agy", "opencode", "a", "copilot", "devin", "z"]);
+});
+
+test("hides only the Devin and Copilot collectors from Utilities", () => {
+    const ids = ["codex", "devin", "claude", "agy", "copilot", "opencode", "new-agent"];
+    assert.deepEqual(ids.filter(usage.isVisible), ["codex", "claude", "agy", "opencode", "new-agent"]);
 });
