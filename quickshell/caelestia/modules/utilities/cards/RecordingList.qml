@@ -25,7 +25,8 @@ ColumnLayout {
     WrapperMouseArea {
         Layout.fillWidth: true
 
-        cursorShape: Qt.PointingHandCursor
+        enabled: list.expandable
+        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.props.recordingListExpanded = !root.props.recordingListExpanded
 
         RowLayout {
@@ -45,6 +46,7 @@ ColumnLayout {
             }
 
             IconButton {
+                visible: list.expandable
                 icon: root.props.recordingListExpanded ? "unfold_less" : "unfold_more"
                 type: IconButton.Text
                 label.animate: true
@@ -56,6 +58,10 @@ ColumnLayout {
     StyledListView {
         id: list
 
+        readonly property real heightUnit: Tokens.font.body.large.pointSize + Tokens.padding.small
+        readonly property real collapsedHeight: heightUnit * 3
+        readonly property bool expandable: contentHeight > collapsedHeight
+
         model: FileSystemModel {
             path: Paths.recsdir
             nameFilters: ["recording_*.mp4"]
@@ -64,7 +70,7 @@ ColumnLayout {
 
         Layout.fillWidth: true
         Layout.rightMargin: -Tokens.spacing.small
-        implicitHeight: (Tokens.font.body.large.pointSize + Tokens.padding.small) * (root.props.recordingListExpanded ? 10 : 3)
+        implicitHeight: Math.min(contentHeight, root.props.recordingListExpanded ? heightUnit * 10 : collapsedHeight)
         clip: true
 
         StyledScrollBar.vertical: StyledScrollBar {
