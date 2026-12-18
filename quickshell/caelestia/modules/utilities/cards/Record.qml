@@ -15,9 +15,10 @@ StyledRect {
 
     required property var props
     required property ScreenState screenState
-    readonly property real nonAnimHeight: btnLayout.implicitHeight + (listOrControls.hasContent ? listOrControls.implicitHeight + layout.spacing : 0) + layout.anchors.margins * 2
+    readonly property real verticalPadding: Tokens.padding.medium
+    readonly property real nonAnimHeight: btnLayout.implicitHeight + (listOrControls.hasContent ? listOrControls.implicitHeight + layout.spacing : 0) + 2 * verticalPadding
 
-    implicitHeight: layout.implicitHeight + layout.anchors.margins * 2
+    implicitHeight: layout.implicitHeight + 2 * verticalPadding
 
     radius: Tokens.rounding.large
     color: Colours.tPalette.m3surfaceContainer
@@ -31,31 +32,28 @@ StyledRect {
 
         anchors.fill: parent
         anchors.margins: Tokens.padding.large
+        anchors.topMargin: root.verticalPadding
+        anchors.bottomMargin: root.verticalPadding
         spacing: Tokens.spacing.medium
 
         RowLayout {
             id: btnLayout
 
-            spacing: 8
+            spacing: Tokens.spacing.medium
 
             StyledRect {
                 implicitWidth: implicitHeight
-                implicitHeight: {
-                    const h = icon.implicitHeight + Tokens.padding.small * 2;
-                    return h - (h % 2);
-                }
+                implicitHeight: 36
 
                 radius: Tokens.rounding.full
                 color: Recorder.running ? Colours.palette.m3secondary : Colours.palette.m3secondaryContainer
 
                 MaterialIcon {
-                    id: icon
-
                     anchors.centerIn: parent
                     anchors.verticalCenterOffset: 1
                     text: "screen_record"
                     color: Recorder.running ? Colours.palette.m3onSecondary : Colours.palette.m3onSecondaryContainer
-                    fontStyle: Tokens.font.icon.large
+                    fontStyle: Tokens.font.icon.medium
                 }
             }
 
@@ -76,7 +74,7 @@ StyledRect {
                     Layout.fillWidth: true
                     text: Recorder.paused ? Tr.trCtx("Paused", "recorder state") : Recorder.running ? Tr.trCtx("Running...", "recorder state") : Tr.trCtx("Ready", "recorder state")
                     color: Colours.palette.m3onSurfaceVariant
-                    font: Tokens.font.body.small
+                    font.pixelSize: 14
                     elide: Text.ElideRight
                     animate: true
                 }

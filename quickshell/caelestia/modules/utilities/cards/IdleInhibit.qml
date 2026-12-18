@@ -10,7 +10,8 @@ import qs.services
 StyledRect {
     id: root
 
-    readonly property real nonAnimHeight: layout.implicitHeight + (RuntimeState.inhibitIdle ? activeChip.implicitHeight + activeChip.anchors.topMargin : 0) + Tokens.padding.extraLargeIncreased
+    readonly property real verticalPadding: Tokens.padding.medium
+    readonly property real nonAnimHeight: layout.implicitHeight + (RuntimeState.inhibitIdle ? activeChip.implicitHeight + activeChip.anchors.topMargin : 0) + 2 * verticalPadding
 
     implicitHeight: nonAnimHeight
 
@@ -25,22 +26,21 @@ StyledRect {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: Tokens.padding.large
+        anchors.topMargin: root.verticalPadding
         spacing: Tokens.spacing.medium
 
         StyledRect {
             implicitWidth: implicitHeight
-            implicitHeight: icon.implicitHeight + Tokens.padding.large
+            implicitHeight: 36
 
             radius: Tokens.rounding.full
             color: RuntimeState.inhibitIdle ? Colours.palette.m3secondary : Colours.palette.m3secondaryContainer
 
             MaterialIcon {
-                id: icon
-
                 anchors.centerIn: parent
                 text: "coffee"
                 color: RuntimeState.inhibitIdle ? Colours.palette.m3onSecondary : Colours.palette.m3onSecondaryContainer
-                fontStyle: Tokens.font.icon.large
+                fontStyle: Tokens.font.icon.medium
             }
         }
 
@@ -59,7 +59,7 @@ StyledRect {
                 Layout.fillWidth: true
                 text: RuntimeState.inhibitIdle ? Tr.trCtx("Preventing sleep mode", "idle inhibitor") : Tr.trCtx("Normal power management", "idle inhibitor")
                 color: Colours.palette.m3onSurfaceVariant
-                font: Tokens.font.body.small
+                font.pixelSize: 14
                 elide: Text.ElideRight
             }
         }
@@ -77,7 +77,7 @@ StyledRect {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.topMargin: Tokens.spacing.large
-        anchors.bottomMargin: RuntimeState.inhibitIdle ? Tokens.padding.large : -implicitHeight
+        anchors.bottomMargin: RuntimeState.inhibitIdle ? root.verticalPadding : -implicitHeight
         anchors.leftMargin: Tokens.padding.large
 
         opacity: RuntimeState.inhibitIdle ? 1 : 0
