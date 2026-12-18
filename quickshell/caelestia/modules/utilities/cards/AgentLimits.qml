@@ -118,54 +118,41 @@ StyledRect {
         RowLayout {
             id: header
 
+            readonly property int controlSize: 36
+
             Layout.fillWidth: true
             spacing: Tokens.spacing.medium
 
             StyledRect {
                 implicitWidth: implicitHeight
-                implicitHeight: icon.implicitHeight + Tokens.padding.large
+                implicitHeight: header.controlSize
                 radius: Tokens.rounding.full
                 color: Colours.palette.m3secondaryContainer
 
                 MaterialIcon {
-                    id: icon
-
                     anchors.centerIn: parent
                     text: "monitoring"
                     color: Colours.palette.m3onSecondaryContainer
-                    fontStyle: Tokens.font.icon.large
+                    fontStyle: Tokens.font.icon.medium
                 }
             }
 
-            ColumnLayout {
+            StyledText {
                 Layout.fillWidth: true
-                spacing: 0
-
-                StyledText {
-                    Layout.fillWidth: true
-                    text: Tr.tr("Agent limits")
-                    font: Tokens.font.body.medium
-                    elide: Text.ElideRight
+                text: {
+                    if (refresh.running)
+                        return Tr.tr("Refreshing agent usage…");
+                    return root.providers.length ? Tr.tr("Agent usage") : Tr.tr("Refresh to load agent usage");
                 }
-
-                StyledText {
-                    Layout.fillWidth: true
-                    text: {
-                        if (refresh.running)
-                            return Tr.tr("Refreshing limits…");
-                        if (!root.providers.length)
-                            return Tr.tr("Refresh to load limits");
-                        return root.providers.length === 1 ? Tr.tr("Quota used · 1 provider") : Tr.tr("Quota used · %1 providers").arg(root.providers.length);
-                    }
-                    color: Colours.palette.m3onSurfaceVariant
-                    font: Tokens.font.body.small
-                    elide: Text.ElideRight
-                }
+                font: Tokens.font.body.medium
+                elide: Text.ElideRight
             }
 
             IconButton {
+                implicitHeight: header.controlSize
                 isRound: true
-                type: IconButton.Tonal
+                type: IconButton.Text
+                inactiveOnColour: Colours.palette.m3primary
                 icon: "refresh"
                 disabled: refresh.running
                 onClicked: refresh.running = true
