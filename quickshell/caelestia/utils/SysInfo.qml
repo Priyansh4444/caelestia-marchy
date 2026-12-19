@@ -111,9 +111,13 @@ Singleton {
     }
 
     Timer {
+        id: uptimeTimer
+
+        readonly property int retryInterval: 15000
+
         running: true
         repeat: true
-        interval: 15000
+        interval: retryInterval
         onTriggered: fileUptime.reload()
     }
 
@@ -121,8 +125,16 @@ Singleton {
         id: fileUptime
 
         path: "/proc/uptime"
+        onLoadFailed: uptimeTimer.interval = uptimeTimer.retryInterval
         onLoaded: {
-            const up = parseInt(text().split(" ")[0] ?? 0);
+            const up = Number(text().split(" ")[0] || NaN);
+            if (!Number.isFinite(up) || up < 0) {
+                uptimeTimer.interval = uptimeTimer.retryInterval;
+                return;
+            }
+
+            // The label changes at uptime minute boundaries, independent of wall time.
+            uptimeTimer.interval = Math.ceil((60 - up % 60) * 1000);
 
             const days = Math.floor(up / 86400);
             const hours = Math.floor((up % 86400) / 3600);
