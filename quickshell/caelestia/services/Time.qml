@@ -2,7 +2,9 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Caelestia.Config
 import Caelestia.I18n
+import qs.services
 
 Singleton {
     property alias enabled: clock.enabled
@@ -24,6 +26,9 @@ Singleton {
     SystemClock {
         id: clock
 
-        precision: SystemClock.Seconds
+        precision: Screens.screens.some(screen => {
+            const config = GlobalConfig.forScreen(screen.name);
+            return config.bar.clock.showSeconds || config.dashboard.showClockSeconds;
+        }) ? SystemClock.Seconds : SystemClock.Minutes
     }
 }
