@@ -56,12 +56,20 @@ StyledRect {
             // An atomic replacement can populate an empty collector without changing the folder model.
             watchChanges: included
             onFileChanged: reload()
-            onLoaded: loadedRecord = Usage.parse(agentId, text())
-            onLoadFailed: loadedRecord = null
-            onRecordChanged: Qt.callLater(root.collect)
+            onLoaded: {
+                loadedRecord = Usage.parse(agentId, text());
+                Qt.callLater(root.collect);
+            }
+            onLoadFailed: {
+                loadedRecord = null;
+                Qt.callLater(root.collect);
+            }
         }
 
+        // Cached reads can finish before the delegate is in objectAt().
+        onObjectAdded: Qt.callLater(root.collect)
         onObjectRemoved: Qt.callLater(root.collect)
+        Component.onCompleted: Qt.callLater(root.collect)
     }
 
     function collect(): void {
