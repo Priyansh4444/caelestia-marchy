@@ -38,8 +38,10 @@ QtObject {
         repeat: true
         interval: 5000
         onRunningChanged: {
-            if (running)
+            if (running) {
                 notif.updateTimeStr();
+                notif.checkTemporaryIcons();
+            }
         }
         onTriggered: notif.updateTimeStr()
     }
@@ -59,6 +61,8 @@ QtObject {
     property list<var> actions
 
     readonly property bool hasFullscreen: {
+        if (!popup)
+            return false;
         const monitor = Hypr.focusedMonitor;
         const specialWs = Hypr.focusedSpecialWorkspace;
         if (specialWs)
@@ -93,6 +97,7 @@ QtObject {
 
         function onAppIconChanged(): void {
             notif.appIcon = notif.notification.appIcon;
+            notif.checkTemporaryIcons();
         }
 
         function onAppNameChanged(): void {
@@ -101,6 +106,7 @@ QtObject {
 
         function onImageChanged(): void {
             notif.image = notif.notification.image;
+            notif.checkTemporaryIcons();
             notif.maybeTriggerDummyImageLoader();
         }
 
@@ -155,6 +161,18 @@ QtObject {
         }
     }
 
+    // Chromium removes these files while history still refers to them.
+    // The icon provider expects a local path for the badge, not a file URL.
+    function checkTemporaryIcons(): void {
+        const prefix = "/tmp/org.chromium.Chromium.scoped_dir.";
+        if (appIcon.startsWith("file://" + prefix) || appIcon.startsWith(prefix)) {
+            const path = appIcon.startsWith("file://") ? appIcon.slice(7) : appIcon;
+            appIcon = Quickshell.iconPath(path, true) ? path : "chromium";
+        }
+        if (image.startsWith("image://icon/" + prefix) && !Quickshell.iconPath(image.slice("image://icon/".length), true))
+            image = "";
+    }
+
     function maybeTriggerDummyImageLoader(): void {
         if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache)) {
             if (!dummyImageLoader)
@@ -185,8 +203,10 @@ QtObject {
 
     Component.onCompleted: {
         updateTimeStr();
-        if (!notification)
+        if (!notification) {
+            checkTemporaryIcons();
             return;
+        }
 
         notificationId = notification.id;
         summary = notification.summary;
@@ -194,6 +214,7 @@ QtObject {
         appIcon = notification.appIcon;
         appName = notification.appName;
         image = notification.image;
+        checkTemporaryIcons();
         maybeTriggerDummyImageLoader();
         expireTimeout = notification.expireTimeout;
         hints = notification.hints;

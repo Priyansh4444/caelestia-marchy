@@ -105,18 +105,23 @@ Singleton {
         printErrors: false
         path: `${Paths.state}/notifs.json`
         onLoaded: {
-            const data = JSON.parse(text());
-            for (const notif of data) {
-                const properties = Object.assign({}, notif);
+            // Keep notifications received while the history file was loading.
+            const merged = [...root.list];
+            for (const properties of JSON.parse(text())) {
+                if (!properties || typeof properties !== "object" || Array.isArray(properties))
+                    continue;
 
                 // Backwards compatibility for old notifications
                 if (properties.notificationId === undefined && properties.id !== undefined)
                     properties.notificationId = properties.id;
 
                 delete properties.id;
-                root.list.push(notifComp.createObject(root, properties));
+                const notif = notifComp.createObject(root, properties);
+                if (notif)
+                    merged.push(notif);
             }
-            root.list.sort((a, b) => b.time - a.time);
+            merged.sort((a, b) => b.time - a.time);
+            root.list = merged;
             root.loaded = true;
         }
         onLoadFailed: err => {
