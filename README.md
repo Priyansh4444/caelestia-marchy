@@ -22,6 +22,21 @@ Tested on Linux (Hyprland, Arrow Lake-P Intel Arc iGPU + RTX 5070 hybrid laptop,
 | **NVIDIA EGL libs mapped in `qs`** | `37.3 MiB` RSS (`9.5 MiB` PSS) | **`0`** | **100% eliminated** |
 | **Runtime warnings / binding loops** | 104+/hr `TypeError` + Dashboard binding loop | **`0` / `0`** | **Clean logs** |
 
+### Drawer rendering on a borderless desktop
+
+With zero border thickness and rounding, Caelestia confines the shadow texture to the open panel's part of the screen. It keeps the full window for mixed edges, the dashboard, session controls and popouts. Closed panels leave the blob group. The initial brightness and audio readings no longer open the volume overlay.
+
+These medians compare the previous fork (`3d132ad`) with the changes above. Each version ran three times per surface on the Intel GPU at 1920 × 1200, 165 Hz and 4/3 scale. The isolated drawer window used synthetic agent records and an empty notification history. Each run started after a 1.8-second warmup and included four opens and three closes at 485 ms intervals.
+
+| Surface | GPU render time across seven transitions | Resident graphics memory after the last open |
+| --- | ---: | ---: |
+| Bar | 262 → 114 ms | 167 → 91 MiB |
+| Utilities | 454 → 194 ms | 124 → 101 MiB |
+| Sidebar | 483 → 278 ms | 163 → 144 MiB |
+| Launcher | 389 → 243 ms | 122 → 105 MiB |
+
+The i915 render-engine counter measures cumulative GPU work. Input latency was outside this test. The resident memory counter includes shared and reclaimable buffers and can overlap with process memory.
+
 ## What's Inside
 
 ### Native C Helpers (`native/`)

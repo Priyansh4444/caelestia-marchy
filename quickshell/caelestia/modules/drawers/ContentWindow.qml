@@ -139,105 +139,148 @@ StyledWindow {
     }
 
     Item {
-        readonly property bool hasVisibleBlob: root.borderThickness > 0 || bar.visible || panels.osd.visible || panels.notifications.visible || panels.session.visible || panels.launcher.visible || panels.dashboard.visible || panels.popoutsWrapper.visible || panels.utilities.visible || panels.sidebar.visible
+        id: shadowStrip
 
-        anchors.fill: parent
+        readonly property bool borderless: Config.border.thickness === 0 && Config.border.rounding === 0
+        readonly property bool rightEdgeVisible: panels.utilities.visible || panels.sidebar.visible || panels.notifications.visible || panels.osd.visible
+        readonly property bool needsFullWidth: panels.session.visible || panels.dashboard.visible || panels.popoutsWrapper.visible
+        readonly property bool hasVisibleBlob: root.borderThickness > 0 || bar.visible || rightEdgeVisible || panels.launcher.visible || needsFullWidth
+        readonly property real alignment: rightEdgeVisible ? 1 : panels.launcher.visible ? 0.5 : 0
+
+        x: (root.width - width) * alignment
+        width: {
+            if (!borderless || needsFullWidth || Number(bar.visible) + Number(rightEdgeVisible) + Number(panels.launcher.visible) !== 1)
+                return root.width;
+
+            // Reserve the open width through the slide, including spring overshoot.
+            // The launcher needs a blur margin on both sides.
+            const margin = 2 * blobGroup.smoothing + 32;
+            let span = bar.contentWidth + margin;
+            if (rightEdgeVisible)
+                span = 1.5 * Math.max(Tokens.sizes.sidebar.width, Tokens.sizes.utilities.width, panels.notifications.width, panels.osd.width) + margin;
+            else if (panels.launcher.visible)
+                span = 1.5 * panels.launcher.width + 2 * margin;
+
+            // 48 logical pixels align with common fractional display scales.
+            const band = 48 * Math.ceil(span / 48);
+            const origin = (root.width - band) * alignment * root.devicePixelRatio;
+            const pixels = band * root.devicePixelRatio;
+            if (Math.abs(origin - Math.round(origin)) > 0.001 || Math.abs(pixels - Math.round(pixels)) > 0.001)
+                return root.width;
+            return Math.min(band, root.width);
+        }
+        height: root.height
+        visible: hasVisibleBlob || !borderless
         opacity: root.surfaceColour.a
         layer.enabled: hasVisibleBlob
         layer.effect: MultiEffect {
+            autoPaddingEnabled: !shadowStrip.borderless
             shadowEnabled: true
             blurMax: 15
             shadowColor: Qt.alpha(Colours.palette.m3shadow, Math.max(0, root.shadowOpacity))
         }
 
-        BlobGroup {
-            id: blobGroup
+        // Keep the frame and blob physics in full-window scene coordinates.
+        Item {
+            x: -shadowStrip.x
+            width: root.width
+            height: root.height
 
-            color: root.surfaceColour
-            smoothing: root.contentItem.Config.border.smoothing
-        }
+            BlobGroup {
+                id: blobGroup
 
-        BlobInvertedRect {
-            anchors.fill: parent
-            anchors.margins: -50 // Make border thicker to smooth out bulge from closed drawers
-            group: blobGroup
-            radius: Config.border.rounding * root.roundingScale
-            borderLeft: bar.implicitWidth - anchors.margins - root.sdfBorderOffset
-            borderRight: root.borderThickness - anchors.margins - root.sdfBorderOffset
-            borderTop: root.borderThickness - anchors.margins - root.sdfBorderOffset
-            borderBottom: root.borderThickness - anchors.margins - root.sdfBorderOffset
-        }
+                color: root.surfaceColour
+                smoothing: root.contentItem.Config.border.smoothing
+            }
 
-        PanelBg {
-            id: dashBg
+            BlobInvertedRect {
+                // Keep the smooth joins, but don't blur the invisible frame back
+                // onto the screen at the ends of the strip.
+                readonly property real edgeOffset: shadowStrip.borderless ? Math.max(root.sdfBorderOffset, 1 / root.devicePixelRatio) : root.sdfBorderOffset
 
-            panel: panels.dashboard
-            deformAmount: 0.1
-        }
+                anchors.fill: parent
+                anchors.margins: -50 // Make border thicker to smooth out bulge from closed drawers
+                group: blobGroup
+                radius: Config.border.rounding * root.roundingScale
+                borderLeft: bar.implicitWidth - anchors.margins - (bar.visible ? root.sdfBorderOffset : edgeOffset)
+                borderRight: root.borderThickness - anchors.margins - edgeOffset
+                borderTop: root.borderThickness - anchors.margins - edgeOffset
+                borderBottom: root.borderThickness - anchors.margins - edgeOffset
+            }
 
-        PanelBg {
-            id: launcherBg
+            PanelBg {
+                id: dashBg
 
-            panel: panels.launcher
-            deformAmount: 0.1
-        }
+                panel: panels.dashboard
+                deformAmount: 0.1
+            }
 
-        PanelBg {
-            id: sessionBg
+            PanelBg {
+                id: launcherBg
 
-            panel: panels.sessionWrapper
-            deformAmount: 0.2
-            x: panels.sessionWrapper.x + panels.session.x + bar.implicitWidth
-            implicitWidth: panels.session.width
-        }
+                panel: panels.launcher
+                deformAmount: 0.1
+            }
 
-        PanelBg {
-            id: sidebarBg
+            PanelBg {
+                id: sessionBg
 
-            panel: panels.sidebar
-            deformAmount: 0.03
-            implicitHeight: panel.height * (1 / rawDeformMatrix.m22) + 2
-            exclude: panels.sidebar.offsetScale > 0.08 ? [] : [utilsBg]
-            bottomLeftRadius: Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius
-        }
+                panel: panels.sessionWrapper
+                visible: panels.session.visible
+                deformAmount: 0.2
+                x: panels.sessionWrapper.x + panels.session.x + bar.implicitWidth
+                implicitWidth: panels.session.width
+            }
 
-        PanelBg {
-            id: osdBg
+            PanelBg {
+                id: sidebarBg
 
-            panel: panels.osdWrapper
-            deformAmount: 0.25
-            x: panels.osdWrapper.x + panels.osd.x + bar.implicitWidth
-            implicitWidth: panels.osd.width
-        }
+                panel: panels.sidebar
+                deformAmount: 0.03
+                implicitHeight: panel.height * (1 / rawDeformMatrix.m22) + 2
+                exclude: panels.sidebar.offsetScale > 0.08 ? [] : [utilsBg]
+                bottomLeftRadius: Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius
+            }
 
-        PanelBg {
-            id: notifsBg
+            PanelBg {
+                id: osdBg
 
-            panel: panels.notifications
-        }
+                panel: panels.osdWrapper
+                visible: panels.osd.visible
+                deformAmount: 0.25
+                x: panels.osdWrapper.x + panels.osd.x + bar.implicitWidth
+                implicitWidth: panels.osd.width
+            }
 
-        PanelBg {
-            id: utilsBg
+            PanelBg {
+                id: notifsBg
 
-            panel: panels.utilities
-            deformAmount: panels.sidebar.visible ? 0.1 : 0.15
-            exclude: panels.sidebar.offsetScale > 0.08 ? [] : [sidebarBg]
-            topLeftRadius: Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius
-        }
+                panel: panels.notifications
+            }
 
-        PanelBg {
-            id: popoutBg
+            PanelBg {
+                id: utilsBg
 
-            // Extra width to prevent vertical movement deformation partially detaching panel from bar
-            property real extraWidth: panels.popouts.isDetached ? 0 : 0.2
+                panel: panels.utilities
+                deformAmount: panels.sidebar.visible ? 0.1 : 0.15
+                exclude: panels.sidebar.offsetScale > 0.08 ? [] : [sidebarBg]
+                topLeftRadius: Math.max(0, Math.min(1, panels.sidebar.offsetScale / 0.3)) * radius
+            }
 
-            panel: panels.popoutsWrapper
-            deformAmount: panels.popouts.isDetached ? 0.05 : panels.popouts.hasCurrent ? 0.15 : 0.1
-            x: panels.popoutsWrapper.x + panels.popouts.x + bar.implicitWidth - panels.popouts.width * extraWidth
-            implicitWidth: panels.popouts.width * (1 + extraWidth)
+            PanelBg {
+                id: popoutBg
 
-            Behavior on extraWidth {
-                Anim {}
+                // Extra width to prevent vertical movement deformation partially detaching panel from bar
+                property real extraWidth: panels.popouts.isDetached ? 0 : 0.2
+
+                panel: panels.popoutsWrapper
+                deformAmount: panels.popouts.isDetached ? 0.05 : panels.popouts.hasCurrent ? 0.15 : 0.1
+                x: panels.popoutsWrapper.x + panels.popouts.x + bar.implicitWidth - panels.popouts.width * extraWidth
+                implicitWidth: panels.popouts.width * (1 + extraWidth)
+
+                Behavior on extraWidth {
+                    Anim {}
+                }
             }
         }
     }
@@ -340,7 +383,8 @@ StyledWindow {
         required property Item panel
         property real deformAmount: 0.15
 
-        group: blobGroup
+        visible: panel.visible
+        group: visible ? blobGroup : null
         x: panel.x + bar.implicitWidth
         y: panel.y + root.borderThickness
         implicitWidth: panel.width
