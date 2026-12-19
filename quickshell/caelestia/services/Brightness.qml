@@ -181,6 +181,8 @@ Singleton {
         property real brightness
         property real queuedBrightness: NaN
 
+        signal brightnessAdjusted()
+
         readonly property Process initProc: Process {
             stdout: StdioCollector {
                 onStreamFinished: {
@@ -217,6 +219,7 @@ Singleton {
             }
 
             brightness = value;
+            brightnessAdjusted();
 
             if (isAppleDisplay)
                 Quickshell.execDetached(["asdbctl", "set", rounded]);

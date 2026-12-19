@@ -19,23 +19,9 @@ Item {
     property real offsetScale: shouldBeActive ? 0 : 1
     property real sidebarOffset: sidebarOrSessionVisible ? 12 : 0
 
-    property real volume
-    property bool muted
-    property real sourceVolume
-    property bool sourceMuted
-    property real brightness
-
     function show(): void {
         screenState.osd = true;
         timer.restart();
-    }
-
-    Component.onCompleted: {
-        volume = Audio.volume;
-        muted = Audio.muted;
-        sourceVolume = Audio.sourceVolume;
-        sourceMuted = Audio.sourceMuted;
-        brightness = root.monitor?.brightness ?? 0;
     }
 
     visible: offsetScale < 1
@@ -50,35 +36,36 @@ Item {
 
     Connections {
         function onMutedChanged(): void {
-            root.show();
-            root.muted = Audio.muted;
+            if (Audio.sink?.ready)
+                root.show();
         }
 
         function onVolumeChanged(): void {
-            root.show();
-            root.volume = Audio.volume;
+            if (Audio.sink?.ready)
+                root.show();
         }
 
         function onSourceMutedChanged(): void {
-            root.show();
-            root.sourceMuted = Audio.sourceMuted;
+            if (root.Config.osd.enableMicrophone && Audio.source?.ready)
+                root.show();
         }
 
         function onSourceVolumeChanged(): void {
-            root.show();
-            root.sourceVolume = Audio.sourceVolume;
+            if (root.Config.osd.enableMicrophone && Audio.source?.ready)
+                root.show();
         }
 
         target: Audio
+        enabled: root.Config.osd.enabled
     }
 
     Connections {
-        function onBrightnessChanged(): void {
+        function onBrightnessAdjusted(): void {
             root.show();
-            root.brightness = root.monitor?.brightness ?? 0;
         }
 
         target: root.monitor
+        enabled: root.Config.osd.enabled && root.Config.osd.enableBrightness
     }
 
     Timer {
@@ -103,11 +90,11 @@ Item {
         sourceComponent: Content {
             monitor: root.monitor
             screenState: root.screenState
-            volume: root.volume
-            muted: root.muted
-            sourceVolume: root.sourceVolume
-            sourceMuted: root.sourceMuted
-            brightness: root.brightness
+            volume: Audio.volume
+            muted: Audio.muted
+            sourceVolume: Audio.sourceVolume
+            sourceMuted: Audio.sourceMuted
+            brightness: root.monitor?.brightness ?? 0
         }
     }
 }
