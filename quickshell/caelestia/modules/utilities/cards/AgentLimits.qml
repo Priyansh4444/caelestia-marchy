@@ -1,12 +1,12 @@
 pragma ComponentBehavior: Bound
 
-import Qt.labs.folderlistmodel
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Models
 import qs.components
 import qs.components.controls
 import qs.services
@@ -35,22 +35,23 @@ StyledRect {
     Instantiator {
         id: readers
 
-        model: FolderListModel {
-            folder: "file://" + root.stateDir + "/omarchy/agents/usage"
+        model: FileSystemModel {
+            path: root.stateDir + "/omarchy/agents/usage"
+            filter: FileSystemModel.Files
             nameFilters: ["*.json"]
-            showDirs: false
+            watchChanges: true
         }
 
         delegate: FileView {
-            required property string fileName
-            required property string filePath
-            readonly property string agentId: fileName.slice(0, -5)
-            readonly property bool included: Usage.isVisible(agentId)
+            required property FileSystemEntry modelData
+            // The model releases a removed entry before its delegate is destroyed.
+            readonly property string agentId: modelData?.name.slice(0, -5) ?? ""
+            readonly property bool included: agentId !== "" && Usage.isVisible(agentId)
             // Omitted files are complete immediately, so they never block collect().
             readonly property var record: included ? loadedRecord : null
             property var loadedRecord
 
-            path: included ? filePath : ""
+            path: included ? (modelData?.path ?? "") : ""
             printErrors: false
             // An atomic replacement can populate an empty collector without changing the folder model.
             watchChanges: included
@@ -67,8 +68,7 @@ StyledRect {
         const next = [];
         for (let i = 0; i < readers.count; ++i) {
             const record = readers.objectAt(i)?.record;
-            // FolderListModel can reset all delegates for a single rename. Publish
-            // one complete snapshot once every file has loaded or failed.
+            // Publish one complete snapshot once every file has loaded or failed.
             if (record === undefined)
                 return;
             if (record)
@@ -79,20 +79,18 @@ StyledRect {
             providers = next;
     }
 
-    FolderListModel {
+    FileSystemModel {
         id: logos
 
-        folder: "file://" + root.assets
+        path: root.assets
+        filter: FileSystemModel.Files
         nameFilters: ["*.svg"]
-        showDirs: false
+        watchChanges: false
 
         function forAgent(id: string): url {
-            if (status !== FolderListModel.Ready)
-                return "";
-            const base = "file://" + root.assets + "/" + id;
-            if (Colours.light && indexOf(base + "-light.svg") >= 0)
-                return base + "-light.svg";
-            return indexOf(base + ".svg") >= 0 ? base + ".svg" : "";
+            const light = Colours.light && entries.find(entry => entry.name === id + "-light.svg");
+            const logo = light || entries.find(entry => entry.name === id + ".svg");
+            return logo ? "file://" + logo.path : "";
         }
     }
 
