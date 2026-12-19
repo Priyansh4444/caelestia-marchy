@@ -1,7 +1,33 @@
-const preferred = ["codex", "claude", "agy", "opencode"];
+const preferred = ["codex", "claude", "agy"];
+const excluded = ["copilot", "devin", "opencode"];
+const monthly = /\b(?:monthly|month|mo|30[ -]?d(?:ays?)?|720h)\b/i;
 
 function isVisible(id) {
-    return id !== "devin" && id !== "copilot";
+    return !excluded.includes(id);
+}
+
+function refreshCommand() {
+    const command = ["omarchy", "agent", "usage", "update", "--limits-only"];
+    for (const id of excluded)
+        command.push("--except", id);
+    return command;
+}
+
+function columns(provider) {
+    return ["5h", "7d"].map(label => provider.primary.find(meter => meter.label === label) || null);
+}
+
+function extras(provider) {
+    const shown = columns(provider);
+    return provider.primary.filter(meter => !shown.includes(meter)).concat(provider.secondary);
+}
+
+function percentText(fraction) {
+    if (fraction > 0 && fraction < 0.01)
+        return "<1%";
+    if (fraction > 0.99 && fraction < 1)
+        return ">99%";
+    return Math.round(fraction * 100) + "%";
 }
 
 function compare(a, b) {
@@ -19,8 +45,6 @@ function shortLabel(label) {
         return "1d";
     if (/^(weekly( \(7-day\))?|7-day|7d)$/i.test(label))
         return "7d";
-    if (/^(monthly( allowance)?|30-day)$/i.test(label))
-        return "Mo";
     return label.replace(/^(Prompt|Flow|Flex) credits?$/i, "$1");
 }
 
@@ -43,9 +67,12 @@ function parse(id, raw) {
     for (const limit of data.limits) {
         if (!limit || !Number.isFinite(limit.percent))
             continue;
-        // Codex puts model-specific bucket names in title alongside generic labels.
         const title = clean(limit.title);
-        const label = (id === "codex" && title) || clean(limit.label) || title || "Limit";
+        const rawLabel = clean(limit.label);
+        if (monthly.test(rawLabel) || monthly.test(title))
+            continue;
+        // Codex puts model-specific bucket names in title alongside generic labels.
+        const label = (id === "codex" && title) || rawLabel || title || "Limit";
         const meters = /\bcredits?\b/i.test(label) ? credits : primary;
         meters.push({
             label: shortLabel(label),

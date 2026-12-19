@@ -21,6 +21,10 @@ StyledRect {
     readonly property string assets: (Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy") + "/shell/plugins/agents/assets"
     property var providers: []
     property string expandedId: ""
+    property bool showLeft: true
+    readonly property real gap: Tokens.spacing.medium
+    readonly property real nameWidth: Math.min(130, Math.round(layout.width * 0.38))
+    readonly property real meterWidth: Math.max(0, (layout.width - nameWidth - 2 * gap) / 2)
 
     implicitHeight: nonAnimHeight
     radius: Tokens.rounding.large
@@ -95,7 +99,7 @@ StyledRect {
     Process {
         id: refresh
 
-        command: ["omarchy", "agent", "usage", "update", "--limits-only"]
+        command: Usage.refreshCommand()
         onExited: {
             // Collectors replace files by rename, including previously empty records.
             for (let i = 0; i < readers.count; ++i) {
@@ -113,19 +117,17 @@ StyledRect {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: Tokens.padding.large
-        spacing: Tokens.spacing.medium
+        spacing: Tokens.spacing.small
 
         RowLayout {
             id: header
-
-            readonly property int controlSize: 36
 
             Layout.fillWidth: true
             spacing: Tokens.spacing.medium
 
             StyledRect {
-                implicitWidth: implicitHeight
-                implicitHeight: header.controlSize
+                implicitWidth: 36
+                implicitHeight: 36
                 radius: Tokens.rounding.full
                 color: Colours.palette.m3secondaryContainer
 
@@ -139,17 +141,34 @@ StyledRect {
 
             StyledText {
                 Layout.fillWidth: true
-                text: {
-                    if (refresh.running)
-                        return Tr.tr("Refreshing agent usage…");
-                    return root.providers.length ? Tr.tr("Agent usage") : Tr.tr("Refresh to load agent usage");
-                }
+                text: refresh.running ? Tr.tr("Refreshing…") : Tr.tr("Agent limits")
                 font: Tokens.font.body.medium
                 elide: Text.ElideRight
             }
 
+            Rectangle {
+                visible: root.providers.length > 0
+                implicitWidth: choices.implicitWidth + 4
+                implicitHeight: choices.implicitHeight + 4
+                radius: height / 2
+                color: Colours.palette.m3surfaceContainerHighest
+
+                Row {
+                    id: choices
+
+                    anchors.centerIn: parent
+
+                    ModeButton {
+                        remaining: true
+                    }
+                    ModeButton {
+                        remaining: false
+                    }
+                }
+            }
+
             IconButton {
-                implicitHeight: header.controlSize
+                implicitHeight: 34
                 isRound: true
                 type: IconButton.Text
                 inactiveOnColour: Colours.palette.m3primary
@@ -159,12 +178,43 @@ StyledRect {
             }
         }
 
+        Caption {
+            Layout.fillWidth: true
+            visible: !root.providers.length
+            text: Tr.tr("Refresh to load limits")
+        }
+
+        Row {
+            id: headings
+
+            Layout.fillWidth: true
+            visible: root.providers.length > 0
+            spacing: root.gap
+
+            Caption {
+                width: root.nameWidth
+                text: Tr.tr("Provider")
+            }
+
+            Caption {
+                width: root.meterWidth
+                horizontalAlignment: Text.AlignHCenter
+                text: Tr.tr("5 hours")
+            }
+
+            Caption {
+                width: root.meterWidth
+                horizontalAlignment: Text.AlignHCenter
+                text: Tr.tr("Weekly")
+            }
+        }
+
         Flickable {
             id: viewport
 
             Layout.fillWidth: true
             visible: root.providers.length > 0
-            implicitHeight: Math.min(contentHeight, Math.max(42, root.availableHeight - header.implicitHeight - layout.spacing - 2 * layout.anchors.margins))
+            implicitHeight: Math.min(contentHeight, Math.max(42, root.availableHeight - header.implicitHeight - headings.implicitHeight - 2 * layout.spacing - 2 * layout.anchors.margins))
             contentWidth: width
             contentHeight: rows.implicitHeight
             interactive: contentHeight > height
@@ -178,7 +228,7 @@ StyledRect {
                 id: rows
 
                 width: viewport.width
-                spacing: Tokens.spacing.medium
+                spacing: Tokens.spacing.small
 
                 Repeater {
                     model: root.providers
@@ -191,186 +241,261 @@ StyledRect {
         }
     }
 
-    component Label: Text {
+    component Caption: Text {
         renderType: Text.NativeRendering
         textFormat: Text.PlainText
         font.family: Tokens.font.body.small.family
         font.pixelSize: 12
         font.hintingPreference: Font.PreferVerticalHinting
-        color: Colours.palette.m3onSurface
+        color: Colours.palette.m3onSurfaceVariant
         elide: Text.ElideRight
     }
 
-    component ProviderRow: Item {
+    component ModeButton: Rectangle {
+        id: mode
+
+        required property bool remaining
+        readonly property bool selected: root.showLeft === remaining
+
+        implicitWidth: Math.max(48, modeLabel.implicitWidth + 20)
+        implicitHeight: 26
+        radius: height / 2
+        color: selected ? Colours.palette.m3secondaryContainer : hover.hovered ? Qt.alpha(Colours.palette.m3onSurface, 0.08) : "transparent"
+
+        Caption {
+            id: modeLabel
+
+            anchors.centerIn: parent
+            text: mode.remaining ? Tr.tr("Left") : Tr.tr("Used")
+            font.weight: Font.Medium
+            font.pixelSize: 13
+            color: mode.selected ? Colours.palette.m3onSecondaryContainer : Colours.palette.m3onSurfaceVariant
+        }
+
+        HoverHandler {
+            id: hover
+            cursorShape: Qt.PointingHandCursor
+        }
+
+        TapHandler {
+            onTapped: root.showLeft = mode.remaining
+        }
+    }
+
+    component ProviderRow: Column {
         id: row
 
         required property var modelData
-        readonly property bool expandable: modelData.secondary.length > 0
-        readonly property bool expanded: expandable && root.expandedId === modelData.id
+        readonly property var limits: Usage.columns(modelData)
+        readonly property var extra: Usage.extras(modelData)
+        readonly property bool expanded: root.expandedId === modelData.id
+        readonly property bool more: extra.length > 0 || limits.some(limit => !!limit?.resetsAt)
 
-        implicitHeight: meters.implicitHeight
+        spacing: Tokens.spacing.small
 
-        Row {
-            height: 27
-            spacing: 8
+        Rectangle {
+            width: row.width
+            height: 32
+            radius: Tokens.rounding.small
+            color: hovering.hovered && row.more ? Qt.alpha(Colours.palette.m3onSurface, 0.06) : "transparent"
 
-            Image {
-                id: logo
-
+            Row {
                 anchors.verticalCenter: parent.verticalCenter
-                width: 18
-                height: 18
-                sourceSize: Qt.size(24, 24)
-                fillMode: Image.PreserveAspectFit
-                source: logos.forAgent(row.modelData.id)
-                visible: status === Image.Ready
-            }
+                spacing: root.gap
 
-            MaterialIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                visible: !logo.visible
-                text: "smart_toy"
-                fontStyle: Tokens.font.icon.small
-            }
+                RowLayout {
+                    id: identity
 
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
+                    width: root.nameWidth
+                    height: 32
+                    spacing: Tokens.spacing.small
 
-                Row {
-                    spacing: 2
+                    Image {
+                        id: logo
 
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, Math.max(0, meters.x - 32 - (row.expandable ? 24 : 0)))
-                        text: row.modelData.name
-                        font.pixelSize: 15
-                        font.weight: Font.Medium
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        sourceSize: Qt.size(24, 24)
+                        fillMode: Image.PreserveAspectFit
+                        source: logos.forAgent(row.modelData.id)
+                        visible: status === Image.Ready
                     }
 
                     MaterialIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: row.expandable
+                        visible: !logo.visible
+                        text: "smart_toy"
+                        fontStyle: Tokens.font.icon.small
+                    }
+
+                    Column {
+                        Layout.fillWidth: true
+
+                        Caption {
+                            width: parent.width
+                            text: row.modelData.name
+                            color: Colours.palette.m3onSurface
+                            font.pixelSize: 15
+                            font.weight: Font.Medium
+                        }
+
+                        Caption {
+                            visible: row.modelData.stale
+                            text: Tr.tr("Cached")
+                        }
+                    }
+
+                    MaterialIcon {
+                        visible: row.more
                         text: row.expanded ? "expand_less" : "expand_more"
                         color: Colours.palette.m3onSurfaceVariant
-                        fontStyle: Tokens.font.icon.small
+                        fontStyle: Tokens.font.icon.size(11).build()
                     }
                 }
 
-                Label {
-                    visible: row.modelData.stale
-                    text: Tr.tr("Cached")
-                    color: Colours.palette.m3onSurfaceVariant
+                Repeater {
+                    model: row.limits
+                    delegate: Meter {
+                        required property var modelData
+                        limit: modelData
+                        stale: row.modelData.stale
+                        width: root.meterWidth
+                        y: (identity.height - height) / 2
+                    }
                 }
+            }
+
+            HoverHandler {
+                id: hovering
+                cursorShape: row.more ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
+
+            TapHandler {
+                enabled: row.more
+                onTapped: root.expandedId = row.expanded ? "" : row.modelData.id
             }
         }
 
-        GridLayout {
-            id: meters
+        Loader {
+            width: row.width
+            active: row.expanded && row.more
+            visible: active
 
-            x: Math.min(114, Math.round(row.width / 3))
-            width: row.width - x
-            columns: 2
-            uniformCellWidths: true
-            columnSpacing: Tokens.spacing.medium
-            rowSpacing: Tokens.spacing.small
+            sourceComponent: Column {
+                spacing: Tokens.spacing.small
 
-            Repeater {
-                id: parentMeters
+                Row {
+                    spacing: root.gap
+                    visible: row.limits.some(limit => !!limit?.resetsAt)
 
-                model: row.expanded ? row.modelData.primary.concat(row.modelData.secondary) : row.modelData.primary
+                    Caption {
+                        width: root.nameWidth
+                        text: Tr.tr("Resets in")
+                    }
 
-                delegate: Meter {
-                    required property int index
+                    Repeater {
+                        model: row.limits
+                        delegate: Caption {
+                            required property var modelData
+                            width: root.meterWidth
+                            horizontalAlignment: Text.AlignHCenter
+                            text: root.resetIn(modelData?.resetsAt ?? "") || "—"
+                        }
+                    }
+                }
 
-                    Layout.fillWidth: true
-                    Layout.columnSpan: index === parentMeters.count - 1 && index % 2 === 0 ? 2 : 1
-                    stale: row.modelData.stale
+                Repeater {
+                    model: row.extra
+                    delegate: Row {
+                        id: additional
+
+                        required property var modelData
+                        spacing: root.gap
+
+                        Caption {
+                            width: root.nameWidth
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: additional.modelData.label
+                        }
+                        Meter {
+                            width: root.meterWidth
+                            limit: additional.modelData
+                            stale: row.modelData.stale
+                        }
+                        Caption {
+                            width: root.meterWidth
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignHCenter
+                            text: root.resetIn(additional.modelData.resetsAt)
+                        }
+                    }
                 }
             }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            enabled: row.expandable
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.expandedId = row.expanded ? "" : row.modelData.id
         }
     }
 
     component Meter: Item {
         id: meter
 
-        required property var modelData
+        required property var limit
         required property bool stale
-        readonly property real fraction: modelData.percent
+        readonly property real used: limit?.percent ?? 0
+        readonly property real fraction: root.showLeft ? 1 - used : used
         readonly property color accent: {
             if (stale)
                 return Colours.palette.m3outline;
-            if (fraction >= 0.9)
-                return "#ef4444";
-            if (fraction >= 0.75)
+            if (used >= 0.90)
+                return "#ef6666";
+            if (used >= 0.75)
                 return "#f59e0b";
-            return fraction >= 0.60 ? "#4f75ff" : "#10b981";
-        }
-        implicitHeight: 27
-
-        RowLayout {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            spacing: 5
-
-            Label {
-                Layout.maximumWidth: Math.max(0, meter.width - value.implicitWidth - reset.implicitWidth - 12)
-                text: meter.modelData.label
-                color: Colours.palette.m3onSurfaceVariant
-            }
-
-            Label {
-                id: value
-
-                Layout.fillWidth: true
-                Layout.minimumWidth: implicitWidth
-                text: {
-                    if (meter.fraction > 0 && meter.fraction < 0.01)
-                        return "<1%";
-                    if (meter.fraction > 0.99 && meter.fraction < 1)
-                        return ">99%";
-                    return Math.round(meter.fraction * 100) + "%";
-                }
-                font.weight: Font.Medium
-                font.pixelSize: 13
-            }
-
-            Label {
-                id: reset
-
-                Layout.minimumWidth: implicitWidth
-                visible: text !== ""
-                leftPadding: 14
-                text: root.resetIn(meter.modelData.resetsAt)
-                color: Colours.palette.m3onSurfaceVariant
-
-                MaterialIcon {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "schedule"
-                    fontStyle: Tokens.font.icon.size(9).build()
-                    color: Colours.palette.m3onSurfaceVariant
-                }
-            }
+            return used >= 0.60 ? "#648bff" : "#26c897";
         }
 
-        Rectangle {
+        implicitHeight: 28
+
+        Caption {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: meter.limit ? 0 : (parent.height - height) / 2
+            text: meter.limit ? Usage.percentText(meter.fraction) : "—"
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            color: !meter.limit || meter.stale ? Colours.palette.m3onSurfaceVariant : meter.used >= 0.90 ? Colours.palette.m3error : Colours.palette.m3onSurface
+        }
+
+        Item {
+            id: track
+
+            readonly property int count: 10
+            readonly property real gap: 1.5
+            readonly property real step: (width + gap) / count
+            readonly property real filled: meter.fraction * count
+            readonly property int whole: Math.floor(filled)
+            readonly property color inactive: Qt.alpha(Colours.palette.m3onSurface, 0.14)
+
+            visible: !!meter.limit
             anchors.bottom: parent.bottom
             width: parent.width
-            height: 4
-            radius: height / 2
-            color: Qt.alpha(Colours.palette.m3onSurface, 0.12)
+            height: 6
 
+            Repeater {
+                model: meter.limit ? track.count : 0
+
+                Rectangle {
+                    required property int index
+
+                    x: index * track.step
+                    width: track.step - track.gap
+                    height: track.height
+                    radius: 1.5
+                    color: index < track.whole ? meter.accent : track.inactive
+                }
+            }
+
+            // Only one segment can be partially filled.
             Rectangle {
-                height: parent.height
-                width: meter.fraction * parent.width
-                radius: parent.radius
+                x: track.whole * track.step
+                width: (track.filled - track.whole) * (track.step - track.gap)
+                height: track.height
+                radius: 1.5
                 color: meter.accent
             }
         }
