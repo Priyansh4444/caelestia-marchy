@@ -11,13 +11,19 @@ Searcher {
     function launch(entry: DesktopEntry): void {
         appDb.incrementFrequency(entry.id);
 
-        if (entry.runInTerminal)
-            Quickshell.execDetached({
-                command: [...GlobalConfig.general.apps.terminal, `${Quickshell.shellDir}/assets/wrap_term_launch.sh`, ...entry.command],
-                workingDirectory: entry.workingDirectory
-            });
-        else
+        // Give launched apps their own lifetime and memory accounting outside the shell service.
+        const scoped = entry.command.length > 0 && !!Quickshell.env("INVOCATION_ID");
+        if (!scoped && !entry.runInTerminal) {
             entry.execute();
+            return;
+        }
+
+        const command = entry.runInTerminal ? [...GlobalConfig.general.apps.terminal, `${Quickshell.shellDir}/assets/wrap_term_launch.sh`, ...entry.command] : entry.command;
+        Quickshell.execDetached({
+            command: scoped ? ["systemd-run", "--user", "--scope", "--quiet", "--slice=app-graphical.slice", "--expand-environment=no", "--", ...command] : command,
+            workingDirectory: entry.workingDirectory,
+            environment: scoped ? { MALLOC_CONF: "" } : {}
+        });
     }
 
     function search(search: string): var {

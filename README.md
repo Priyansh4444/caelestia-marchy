@@ -82,6 +82,15 @@ On Intel Core Ultra 7 255H (`-march=arrowlake`), AVX2 (`ymm`) counts increased a
 - `40-intel-egl.conf`: pins `__EGL_VENDOR_LIBRARY_FILENAMES` to `50_mesa.json` so `qs` never loads NVIDIA EGL/shader-compiler libraries or probes a sleeping dGPU.
 - `50-no-a11y.conf`: sets `QT_ACCESSIBILITY=0` and `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=0` for the shell service only (benchmark: config load `490 ms → 399–423 ms`, startup CPU `2.16 s → 1.14 s`; remove if you use a screen reader such as Orca).
 - `60-arrowlake-models.conf`: sets `QML_IMPORT_PATH=%h/.local/opt/caelestia-arrowlake/qml` to load the native LTO plugin tree.
+- `70-jemalloc.conf` limits jemalloc to two arenas on builds that use it. Shell helpers inherit this setting. The application launcher clears it for scoped apps.
+
+### Memory accounting and app lifetime
+
+The systemd service total includes child processes, graphics buffers and filesystem cache. Check `inactive_file` in the service's `memory.stat` alongside `Pss`, `Anonymous` and `SwapPss` in the shell process's `smaps_rollup`. Graphics counts overlap with other memory measurements.
+
+When the shell runs under systemd, the launcher starts desktop commands in separate user scopes under `app-graphical.slice`. This keeps applications running across shell restarts and accounts for their work separately. Creating a scope adds a short process launch delay. Run `tests/launcher-scope.sh` in an Omarchy session to check both regular and terminal entries with temporary fixtures.
+
+The first wallpaper loads directly. Subsequent changes still use the configured transition. In six isolated starts per build against `d9b6cef`, the startup changes reduced median anonymous memory from 71.4 to 64.8 MiB and i915 render time from 30.1 to 6.5 ms. Tests used a static wallpaper, a noninteractive drawer window and 20 synthetic notifications. Samples were taken 1.25 seconds after the wallpaper settled.
 
 ### Additional QML Wins (v2)
 - `Colours.qml`: gates `ImageAnalyser` on `root.transparency.enabled` (avoids duplicate 1920×1080 PNG decode / ~7.9 MiB transient CPU alloc).
