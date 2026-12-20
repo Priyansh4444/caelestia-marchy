@@ -25,6 +25,12 @@ Item {
     property real transitionProgress: 1
 
     onSourceChanged: {
+        // The first wallpaper has no previous frame to capture.
+        if (!transitioning && !live.source) {
+            live.source = source;
+            return;
+        }
+
         transitionAnim.stop();
         transitioning = true;
 
