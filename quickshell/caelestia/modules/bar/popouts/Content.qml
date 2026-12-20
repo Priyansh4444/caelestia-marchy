@@ -15,8 +15,10 @@ Item {
     readonly property Popout currentPopout: content.children.find(c => c.shouldBeActive) ?? null
     readonly property Item current: currentPopout?.item ?? null
 
-    readonly property var trayItemsToIndices: SystemTray.items.values.filter(i => i.status !== Status.Passive && !GlobalConfig.bar.tray.hiddenIcons.includes(i.id)).reduce((acc, item, i) => {
-        acc[item.id] = i;
+    readonly property var visibleTrayItems: SystemTray.items.values.filter(i => i && i.status !== Status.Passive && !GlobalConfig.bar.tray.hiddenIcons.includes(i.id))
+    readonly property var trayItemsToIndices: visibleTrayItems.reduce((acc, item, i) => {
+        if (item)
+            acc[item.id] = i;
         return acc;
     }, {})
 
@@ -131,7 +133,7 @@ Item {
 
         Repeater {
             model: ScriptModel {
-                values: SystemTray.items.values.filter(i => i.hasMenu && i.status !== Status.Passive && !GlobalConfig.bar.tray.hiddenIcons.includes(i.id))
+                values: root.visibleTrayItems.filter(i => i?.hasMenu)
             }
 
             Popout {
@@ -139,7 +141,7 @@ Item {
 
                 required property SystemTrayItem modelData
 
-                name: `traymenu${root.trayItemsToIndices[modelData.id]}`
+                name: `traymenu${modelData ? root.trayItemsToIndices[modelData.id] : -1}`
                 sourceComponent: trayMenuComp
 
                 Connections {
@@ -158,7 +160,7 @@ Item {
 
                     TrayMenu {
                         popouts: root.popouts
-                        trayItem: trayMenu.modelData.menu // qmllint disable incompatible-type
+                        trayItem: trayMenu.modelData?.menu ?? null // qmllint disable incompatible-type
                     }
                 }
             }
